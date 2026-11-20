@@ -57,6 +57,13 @@ public sealed class AgentHost : IAsyncDisposable
             _linkedClients[session] = session.RemoteMachine;
             session.Closed += s => _linkedClients.TryRemove(s, out _);
         }
+        // A session from this PC itself (the coordinator applying a profile here, the command line) is not another
+        // machine: in the directory, the newest one replaced the other, and the coordinator sent its own profile
+        // over it. With the command line connected, the profile went there instead of to this agent, and was lost
+        // when the command ended (the profile was not put back here at start, and the other machines were shown
+        // copies of the main display instead of its virtual displays).
+        if (session.RemoteMachine == local.Machine)
+            return;
         Directory.Add(session);
     }
 
