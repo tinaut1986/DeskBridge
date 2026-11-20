@@ -60,6 +60,7 @@ public partial class MainWindow
         // Real virtual displays; streams are started by the coordinator after the profile is applied (the
         // machine that connects to it opens every video connection), the rest is still simulated.
         var applier = Simulated.Applier(AddLog, new Platform.Windows.VirtualDisplays.MttVirtualDisplays(AddLog));
+        applier.DeskOffset = DeskOffset;
         var agent = new AgentHost(local, applier, new OriginalArrangement(PlatformServices.DisplayDetector()), AddLog, _files);
         agent.ClipboardHandler = (from, message) => Dispatcher.InvokeAsync(() =>
         {
