@@ -316,6 +316,7 @@
   "Volume of {machine}": "{machine} の音量",
   "What's new": "更新履歴",
   "Width": "幅",
+  "Windows is shutting down: only the physical displays are left.": "Windows をシャットダウンしています。物理ディスプレイだけが残ります。",
   "You can keep working; you will be told when it is ready to install.": "このまま作業を続けられます。インストールの準備ができたらお知らせします。",
   "above its physical displays": "物理ディスプレイの上",
   "active: {profile}": "有効: {profile}",

@@ -10,10 +10,17 @@ public class PlanApplierTests
     private sealed class RecordingDriver : IVirtualDisplayDriver
     {
         public List<List<string>> Calls { get; } = [];
+        public int Removals { get; private set; }
 
         public Task SetDisplaysAsync(IReadOnlyList<VirtualDisplaySpec> displays, CancellationToken ct = default)
         {
             Calls.Add(displays.Select(d => d.Key).ToList());
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAllAsync(CancellationToken ct = default)
+        {
+            Removals++;
             return Task.CompletedTask;
         }
     }
@@ -59,5 +66,23 @@ public class PlanApplierTests
 
         Assert.Equal(2, driver.Calls[^1].Count);
         Assert.False(await applier.RefreshVirtualDisplaysAsync(plan, "laptop", removing: true));
+    }
+
+    [Fact]
+    public async Task On_its_own_the_machine_has_its_virtual_displays_removed_not_only_set_aside()
+    {
+        var config = LayoutPlannerTests.Example();
+        var driver = new RecordingDriver();
+        var applier = Simulated.Applier(_ => { }, driver);
+        applier.IsConnected = _ => false;
+
+        await applier.ApplyAsync(config, LayoutPlanner.Plan(config, "work"), "laptop");
+        Assert.Equal(0, driver.Removals);
+
+        // Independent machines, or its coordinator gone: none left with the driver either.
+        await applier.ReleaseAsync();
+        Assert.Equal(1, driver.Removals);
+        // Nothing placed any more: a refresh does not think they are still there.
+        Assert.True(await applier.RefreshVirtualDisplaysAsync(LayoutPlanner.Plan(config, "work"), "laptop", removing: true));
     }
 }

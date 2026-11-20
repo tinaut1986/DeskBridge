@@ -211,6 +211,41 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         }
     }
 
+    public Task RemoveAllAsync(CancellationToken ct = default) => Task.Run(() => RemoveAll(log), ct);
+
+    /// <summary>
+    /// The driver keeps no monitors at all (see <see cref="IVirtualDisplayDriver.RemoveAllAsync"/>): a virtual one
+    /// that is the primary display gives that to a physical one first (Windows keeps its primary display on the
+    /// desktop), they are taken off the desktop, and the driver's count goes to zero, which it keeps across
+    /// restarts. Taken off the desktop only, they stayed with the driver: still listed in Windows' display settings,
+    /// and a PC switched off with one of them as its primary display started with nothing on its own screen.
+    /// Synchronous, so it can run while Windows is shutting down; it does not wait for the driver to reload.
+    /// </summary>
+    public static void RemoveAll(Action<string> log)
+    {
+        Placed.Clear();
+        PlacedDevices.Clear();
+        if (!IsInstalled())
+            return;
+        var monitors = VirtualMonitors();
+        if (monitors.Count == 0)
+            return;
+        var detailed = WindowsDisplayDetector.DetectDetailed(includeVirtual: true);
+        if (detailed.FirstOrDefault(d => d.IsPrimary) is { } primary && monitors.Contains(primary.DeviceName)
+            && detailed.FirstOrDefault(d => !monitors.Contains(d.DeviceName)) is { } physical)
+        {
+            log($"[virtual displays] {primary.DeviceName} is the primary display: display {physical.Config.Id} is made primary before they go");
+            WindowsDisplayDetector.MakePrimary(physical.Config.Id, log);
+        }
+        new MttVirtualDisplays(log).DetachAll(monitors.Where(IsAttached).ToList());
+        if (Send("SETDISPLAYCOUNT 0", wantReply: false) is null)
+        {
+            log("[virtual displays] the Virtual Display Driver did not take the new monitor count");
+            return;
+        }
+        log($"[virtual displays] removed ({monitors.Count}): only the physical displays are left, until a profile needs them again");
+    }
+
     /// <summary>What can be seen of the driver from here (troubleshooting): pipes, its answer, display devices.</summary>
     public static string Report()
     {

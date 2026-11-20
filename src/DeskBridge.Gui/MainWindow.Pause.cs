@@ -170,6 +170,44 @@ public partial class MainWindow
         ScheduleRedraw();
     }
 
+    // ------------------------------------------------------------------ closing and shutting down
+
+    private bool _leftPhysical;
+
+    /// <summary>
+    /// DeskBridge closes, or Windows shuts down or signs out: the primary display goes back to a physical one and
+    /// the virtual displays are removed (the profile puts them back next time). A PC switched off with a virtual
+    /// display as its primary one started with nothing on its own screen (the sign-in screen and the desktop
+    /// were on a display nobody showed). Once only: the driver reloads after it, and a second count would reload
+    /// it again.
+    /// </summary>
+    private void LeaveOnlyPhysicalDisplays()
+    {
+        if (_leftPhysical || _options.SnapshotDir is not null)
+            return;
+        _leftPhysical = true;
+        try
+        {
+            PrimaryOffVirtual();
+            Platform.Windows.VirtualDisplays.MttVirtualDisplays.RemoveAll(AddLog);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AddLog($"[virtual displays] {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Windows is shutting down or signing out (from App): the window may never be closed (it hides in the
+    /// notification area, and the process is ended soon after), so the displays are left as they should be now.
+    /// </summary>
+    public void OnSessionEnding()
+    {
+        _quitting = true;
+        AddLog(L.T("Windows is shutting down: only the physical displays are left."));
+        LeaveOnlyPhysicalDisplays(); // first: there may be no time for anything else
+    }
+
     // ------------------------------------------------------------------ pause screen sharing (coordinator)
 
     /// <summary>The applied configuration with the applied profile showing nothing: what a pause applies.</summary>
