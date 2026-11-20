@@ -370,7 +370,46 @@ public class HandoverTests
         Assert.Equal(2, enter.SpeedX);
 
         var up = ClientHandover.Move(enter.Area!, enter.Peers, 2000, 1, 0, -4);
-        Assert.Equal(new MouseDecision.Here(1000, 1078), h.Back(0.5, up.X, up.Y));
+        // Two rows above the edge (not on the row next to it): a pixel down does not hand it straight back.
+        Assert.Equal(new MouseDecision.Here(1000, 1077), h.Back(0.5, up.X, up.Y));
+    }
+
+    [Fact]
+    public void Coming_back_onto_the_edge_row_does_not_hand_the_cursor_straight_back()
+    {
+        // The laptop panel under the middle display, at its visual size (2880 pixels in 1920 on the desk).
+        var panel = InputLayout.Desk("laptop-oscar", Laptop[0], new VirtualPosition(0, 1080), 1920.0 / 2880);
+        var h = new CoordinatorHandover(Desktop, [panel]);
+
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(500, 1079));
+        // A pixel up from its top row: that point is on the edge row of the middle display, which leads to it.
+        var up = ClientHandover.Move(Laptop, [.. Desktop.Select(panel.ToClient)], 750, 0, 0, -1);
+        Assert.True(up.Left);
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, up.X, up.Y));
+        Assert.True(back.Y <= 1077, $"landed at {back.X},{back.Y}");
+
+        // Moving slowly from there (a pixel at a time, sideways or a step down) keeps it here.
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X + 1, back.Y));
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X, back.Y + 1));
+        Assert.Null(h.Remote);
+    }
+
+    [Fact]
+    public void Coming_back_past_the_edge_of_a_window_of_that_machine_lands_off_it()
+    {
+        // A laptop window seen over display 3, smaller than over there (2/3): the pixel just left of it over there
+        // rounds onto the window's first column here.
+        var island = InputLayout.Lent("laptop-oscar", new DisplayRect(1000, 200, 400, 300), new DisplayRect(1502, 302, 600, 450), island: true);
+        Assert.Equal(1000, island.ToDesk(1501, 600).X);
+        var h = new CoordinatorHandover(Desktop, [island]);
+
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(1200, 350));
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, 1501, 600));
+        Assert.True(back.X <= 998, $"landed at {back.X},{back.Y}");
+
+        // Not shaking over and back: a pixel more towards the window is still here.
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X + 1, back.Y));
+        Assert.Null(h.Remote);
     }
 
     [Fact]
