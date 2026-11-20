@@ -13,6 +13,13 @@ public interface IVirtualDisplayDriver
 {
     /// <summary>Makes the set of DeskBridge virtual monitors exactly <paramref name="displays"/>.</summary>
     Task SetDisplaysAsync(IReadOnlyList<VirtualDisplaySpec> displays, CancellationToken ct = default);
+
+    /// <summary>
+    /// No virtual monitors at all, not even kept aside by the driver for the next profile: the machine is on its own
+    /// (independent machines, its coordinator gone) or DeskBridge is closing, so Windows starts next time with
+    /// only the physical displays.
+    /// </summary>
+    Task RemoveAllAsync(CancellationToken ct = default) => SetDisplaysAsync([], ct);
 }
 
 /// <summary>Captures and encodes a local virtual monitor (Sunshine, or our own encoder later).</summary>

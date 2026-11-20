@@ -77,13 +77,14 @@ public sealed class PlanApplier(
     }
 
     /// <summary>
-    /// Undoes this machine's share of any plan: no streams and no virtual displays, the machine on its own
-    /// (the coordinator went away, or sharing was turned off).
+    /// Undoes this machine's share of any plan: no streams and no virtual displays (not even kept aside by the
+    /// driver), the machine on its own (the coordinator went away, or sharing was turned off).
     /// </summary>
     public async Task ReleaseAsync(CancellationToken ct = default)
     {
         await receiver.StopAllAsync(ct);
         await sender.StopAllAsync(ct);
-        await SetVirtualDisplaysAsync([], ct);
+        _placed = [];
+        await virtualDisplays.RemoveAllAsync(ct);
     }
 }
