@@ -270,7 +270,78 @@ public sealed class CoordinatorHandover
                 next.Confine ? AreaDeskOf(next.Machine) : null);
         }
         var (hx, hy) = EdgeGeometry.ClampToDisplays(_displays, dx, dy);
-        return new MouseDecision.Here(hx, hy);
+        var (lx, ly) = AwayFrom(remote.Machine, hx, hy);
+        return new MouseDecision.Here(lx, ly);
+    }
+
+    /// <summary>
+    /// Where the cursor lands when it comes back from <paramref name="machine"/> near (<paramref name="x"/>,
+    /// <paramref name="y"/>): not on a pixel, nor next to one, that hands it straight back to that machine (the
+    /// edge row facing it, or a display or window of it shown here). Back on the edge row, a slow move along or
+    /// away from it (moves of a pixel, often with no step across) sent the cursor over again, and the next step
+    /// back brought it here again: it shook in place without getting anywhere. The point that hands it back can
+    /// also be the one it came back to, rounded through a scaled picture (a window of a 2880-pixel laptop seen on
+    /// a 1920-pixel display).
+    /// </summary>
+    private (int X, int Y) AwayFrom(string machine, int x, int y)
+    {
+        var covered = WindowsOverVideo?.Invoke();
+        if (!NearCrossing(machine, x, y, covered))
+            return (x, y);
+        for (int r = 1; r <= 24; r++)
+        {
+            (int X, int Y)? best = null;
+            long bestDistance = long.MaxValue;
+            for (int oy = -r; oy <= r; oy++)
+            {
+                for (int ox = -r; ox <= r; ox++)
+                {
+                    if (Math.Max(Math.Abs(ox), Math.Abs(oy)) != r)
+                        continue; // the ring at distance r only
+                    int px = x + ox, py = y + oy;
+                    long distance = (long)ox * ox + (long)oy * oy;
+                    if (distance >= bestDistance || !InputLayout.Contains(_displays, px, py) || NearCrossing(machine, px, py, covered))
+                        continue;
+                    (best, bestDistance) = ((px, py), distance);
+                }
+            }
+            if (best is { } found)
+                return found;
+        }
+        return (x, y);
+    }
+
+    /// <summary>The point, or one next to it, hands the cursor to <paramref name="machine"/> (see <see cref="AwayFrom"/>).</summary>
+    private bool NearCrossing(string machine, int x, int y, IReadOnlyList<DisplayRect>? covered)
+    {
+        for (int oy = -1; oy <= 1; oy++)
+            for (int ox = -1; ox <= 1; ox++)
+                if (CrossesTo(x + ox, y + oy, covered) == machine)
+                    return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The machine a move to (<paramref name="x"/>, <paramref name="y"/>) hands the cursor to, as
+    /// <see cref="OnMouseMove"/> does (without a drag held anywhere), or null. A point over this PC's own windows on
+    /// top of the video (<paramref name="covered"/>) stays here.
+    /// </summary>
+    private string? CrossesTo(int x, int y, IReadOnlyList<DisplayRect>? covered)
+    {
+        foreach (var t in _targets)
+        {
+            if (t.WhileDragging || t.Lent is not { } l || !Inside(l, (x, y)))
+                continue;
+            if (!t.Island && covered is not null && covered.Any(c => Inside(c, (x, y))))
+                continue;
+            return t.Machine;
+        }
+        foreach (var (cx, cy) in Beyond(x, y))
+        {
+            if (!InputLayout.Contains(_displays, cx, cy) && _targets.FirstOrDefault(t => t.Contains(cx, cy)) is { } target)
+                return target.Machine;
+        }
+        return null;
     }
 
     /// <summary>Where the cursor lands here when it comes back (tests and older callers; never goes on elsewhere).</summary>

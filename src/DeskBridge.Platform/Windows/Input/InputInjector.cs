@@ -28,6 +28,13 @@ public sealed class InputInjector
     /// Moves the cursor to an absolute point (physical pixels), as a real mouse move. While a window of an app
     /// running as administrator has the focus (and this one does not), Windows drops injected input: the cursor
     /// is then placed directly, which it does allow, so it can still be moved off this PC.
+    /// <para>
+    /// The move lands on a 0-65535 grid over the whole virtual desktop, which Windows rounds back to pixels: on some
+    /// rows and columns it lands one pixel short. Off by even one pixel, the cursor is put on the exact pixel. With
+    /// one pixel let through, a slow move (a pixel at a time, read back from where the cursor is each batch) went
+    /// to such a row, landed on the one before, and the next pixel was that row again: the cursor stopped there,
+    /// and the coordinator's drawn copy jumped back to it each time it heard where the cursor really was.
+    /// </para>
     /// </summary>
     public static void MoveTo(int x, int y)
     {
@@ -36,7 +43,7 @@ public sealed class InputInjector
         uint sent = SendInput(1, [Mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             (int)Math.Round((x - left) * 65535.0 / width), (int)Math.Round((y - top) * 65535.0 / height))], Marshal.SizeOf<INPUT>());
         GetCursorPos(out var now);
-        if (sent == 0 || Math.Abs(now.X - x) > 1 || Math.Abs(now.Y - y) > 1)
+        if (sent == 0 || now.X != x || now.Y != y)
             SetCursorPos(x, y);
     }
 
