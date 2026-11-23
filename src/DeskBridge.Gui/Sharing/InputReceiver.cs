@@ -15,14 +15,43 @@ namespace DeskBridge.Gui.Sharing;
 /// Where this PC's original arrangement's (0,0) is now (moved when DeskBridge made another display primary): the
 /// coordinator's coordinates are in the original arrangement, as its layout has this PC's displays.
 /// </param>
+/// <param name="log">Troubleshooting lines: what an enter set up, and moves pushed past the edge that did not leave.</param>
 public sealed class InputReceiver(
     Func<bool> enabled,
     Func<IReadOnlyList<DisplayRect>> displays,
     Func<string, ControlSession?> sessionOf,
     Action<string?> activeChanged,
     Func<(int X, int Y)>? offset = null,
-    Func<Secure.SecureLink?>? secure = null)
+    Func<Secure.SecureLink?>? secure = null,
+    Action<string>? log = null)
 {
+    private void Log(string line)
+    {
+        if (log is { } write)
+            Task.Run(() => write(line));
+    }
+
+    private static string Rects(IEnumerable<DisplayRect>? rects) =>
+        rects is null ? "none" : string.Join(" ", rects.Select(r => $"({r.X},{r.Y} {r.Width}x{r.Height})"));
+
+    private int _edgeLogs;
+    private long _lastEdgeLog;
+
+    /// <summary>
+    /// A move pushed past the edge of the displays the cursor may use here that did not give it back: why, and where
+    /// the cursor really ended up (a few per enter, so a cursor held against an edge does not flood the log).
+    /// </summary>
+    private void LogStuck(string why, int fromX, int fromY, int toX, int toY, int movedX, int movedY)
+    {
+        if (log is null || _edgeLogs >= 12 || Environment.TickCount64 - _lastEdgeLog < 400)
+            return;
+        _edgeLogs++;
+        _lastEdgeLog = Environment.TickCount64;
+        (int X, int Y) real = SecureDesktop() is null ? InputInjector.CursorPosition() : (movedX, movedY);
+        Log($"[input] past the edge without leaving ({why}): from ({fromX},{fromY}) towards ({toX},{toY}), put at ({movedX},{movedY}), "
+            + $"really at ({real.X},{real.Y}); offset ({_offset.X},{_offset.Y})");
+    }
+
     /// <summary>The lock screen or an administrator prompt has the input, and the service's helper can play there.</summary>
     private Secure.SecureLink? SecureDesktop() => secure?.Invoke() is { OnSecureDesktop: true } link ? link : null;
 
@@ -213,6 +242,16 @@ public sealed class InputReceiver(
                         : ClientHandover.Enter(_displays, enter.Side, enter.Fraction);
                     MoveCursor(_x, _y);
                     ShowPointer();
+                    _edgeLogs = 0;
+                    if (log is not null)
+                    {
+                        var videos = VideoWindow.Areas().Select(a => new DisplayRect(a.X, a.Y, a.Width, a.Height)).ToList();
+                        var over = videos.Count == 0 ? [] : VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList();
+                        Log($"[input] cursor from {from} at ({_x},{_y}) (sent {enter.X},{enter.Y}), offset ({_offset.X},{_offset.Y}); area {Rects(_displays)}; "
+                            + $"on {from}'s desk {Rects(_areaDesk)}; peers {Rects(_peers)}; holes {Rects(_holes)}; "
+                            + $"displays here {Rects(Platform.Windows.WindowsDisplayDetector.DetectAll().Select(d => new DisplayRect(d.X, d.Y, d.Width, d.Height)))}; "
+                            + $"video windows {Rects(videos)}; windows over them {Rects(over)}");
+                    }
                     break;
 
                 case InputEventsMessage events when _from == from:
@@ -244,9 +283,13 @@ public sealed class InputReceiver(
                         _restY -= my;
                         if (StaysOnOwnWindow(_x, _y, _x + mx, _y + my))
                         {
+                            bool past = !InputLayout.Contains(_displays, _x + mx, _y + my);
+                            var (sx, sy) = (_x, _y);
                             (_x, _y) = (_x + mx, _y + my);
                             MoveCursor(_x, _y);
                             ShowPointer();
+                            if (past)
+                                LogStuck("over a window of this PC on a video window", sx, sy, _x, _y, _x, _y);
                             continue;
                         }
                         var move = _peers is { } peers
@@ -267,9 +310,14 @@ public sealed class InputReceiver(
                             HidePointer();
                             break;
                         }
+                        bool pushedOut = !InputLayout.Contains(_displays, _x + mx, _y + my);
+                        var (fx, fy) = (_x, _y);
                         (_x, _y) = (move.X, move.Y);
                         MoveCursor(_x, _y);
                         ShowPointer();
+                        if (pushedOut)
+                            LogStuck(move.X == fx + mx && move.Y == fy + my ? "moved there" : "stopped at the edge",
+                                fx, fy, fx + mx, fy + my, move.X, move.Y);
                     }
                     break;
 
