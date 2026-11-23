@@ -246,11 +246,11 @@ public sealed class InputReceiver(
                     if (log is not null)
                     {
                         var videos = VideoWindow.Areas().Select(a => new DisplayRect(a.X, a.Y, a.Width, a.Height)).ToList();
-                        var over = videos.Count == 0 ? [] : VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList();
+                        var over = videos.Count == 0 ? [] : VideoWindow.DescribeWindowsAbove();
                         Log($"[input] cursor from {from} at ({_x},{_y}) (sent {enter.X},{enter.Y}), offset ({_offset.X},{_offset.Y}); area {Rects(_displays)}; "
                             + $"on {from}'s desk {Rects(_areaDesk)}; peers {Rects(_peers)}; holes {Rects(_holes)}; "
                             + $"displays here {Rects(Platform.Windows.WindowsDisplayDetector.DetectAll().Select(d => new DisplayRect(d.X, d.Y, d.Width, d.Height)))}; "
-                            + $"video windows {Rects(videos)}; windows over them {Rects(over)}");
+                            + $"video windows {Rects(videos)}; windows over them {(over.Count == 0 ? "none" : string.Join(" ", over))}");
                     }
                     break;
 

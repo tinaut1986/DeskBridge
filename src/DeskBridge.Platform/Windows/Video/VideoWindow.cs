@@ -171,6 +171,45 @@ public sealed class VideoWindow : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// <see cref="WindowsAbove"/> with the program and title of each window (troubleshooting: a window left behind by
+    /// a program, not even drawn, still covers the video and takes the cursor there).
+    /// </summary>
+    public static List<string> DescribeWindowsAbove()
+    {
+        var result = new List<string>();
+        var videos = Windows.Keys.Select(h => GetWindowRect(h, out var r) ? r : default).Where(r => r.Right > r.Left).ToList();
+        foreach (var (hwnd, bounds) in Above(stopAt: null))
+        {
+            foreach (var v in videos)
+            {
+                int left = Math.Max(bounds.Left, v.Left), top = Math.Max(bounds.Top, v.Top);
+                int right = Math.Min(bounds.Right, v.Right), bottom = Math.Min(bounds.Bottom, v.Bottom);
+                if (right > left && bottom > top)
+                    result.Add($"({left},{top} {right - left}x{bottom - top}) {Describe(hwnd)}");
+            }
+        }
+        return result;
+    }
+
+    private static string Describe(nint hwnd)
+    {
+        string program = "?";
+        try
+        {
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            program = process.ProcessName;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+        }
+        var title = new System.Text.StringBuilder(256);
+        GetWindowTextW(hwnd, title, title.Capacity);
+        string text = title.Length > 60 ? title.ToString(0, 60) + "..." : title.ToString();
+        return $"{program} \"{text}\"";
+    }
+
     /// <summary>The windows of this PC on top of the video windows (they can be seen and used there).</summary>
     public static HashSet<nint> HandlesAbove() => Above(stopAt: null).Select(a => a.Hwnd).ToHashSet();
 
@@ -253,11 +292,13 @@ public sealed class VideoWindow : IDisposable
                    + $"monitor {v._monitor}, swap chain {v._width}x{v._height}, picture {v._converter?.InputWidth}x{v._converter?.InputHeight} "
                    + $"drawn at {v._converter?.DestRect}";
         }).Append("covered by windows of this PC: "
-                  + string.Join("; ", WindowsAbove().Select(w => $"{w.X},{w.Y} {w.Width}x{w.Height}"))));
+                  + string.Join("; ", DescribeWindowsAbove())));
 
     [DllImport("user32.dll")] private static extern nint GetTopWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, System.Text.StringBuilder text, int max);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern long GetWindowLongPtrW(nint hwnd, int index);
