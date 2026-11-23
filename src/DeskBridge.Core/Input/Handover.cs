@@ -240,9 +240,15 @@ public sealed class CoordinatorHandover
         // Left one of that machine's windows over this PC's picture there (an island): back onto that picture, mapped
         // through it (the whole display over there shows it, at its scale), when the point is still on it.
         // On that machine's display that shows this PC (it knows where it draws the picture): through that picture.
-        var island = _targets.FirstOrDefault(t => t.WhileDragging && t.Machine == remote.Machine
-                                                  && InputLayout.Contains(t.Displays, rx, ry))
-                     ?? _targets.FirstOrDefault(t => t.Island && t.Machine == remote.Machine && t.Lent is { } l
+        // Both only when the cursor went over there through one of them. From another display of that machine the
+        // point is past it, on a display of this PC its sums place there, even if that point is on the picture over
+        // there too (down from the display showing the laptop onto this PC's virtual display below it, which the
+        // laptop panel shows: through the panel's 2/3, each trip down and up again moved the cursor a third of the
+        // way to the left edge of that display).
+        var island = !remote.Island ? null
+            : _targets.FirstOrDefault(t => t.WhileDragging && remote.WhileDragging && t.Machine == remote.Machine
+                                           && InputLayout.Contains(t.Displays, rx, ry))
+              ?? _targets.FirstOrDefault(t => t.Island && !t.WhileDragging && t.Machine == remote.Machine && t.Lent is { } l
             && _displays.Any(d => d.X <= l.X && d.Y <= l.Y && d.Right >= l.Right && d.Bottom >= l.Bottom
                                   && Inside(d, t.ToDesk(rx, ry))));
         // Mapped back through the display of that machine it left from (each has its own place and scale here).

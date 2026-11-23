@@ -395,6 +395,28 @@ public class HandoverTests
     }
 
     [Fact]
+    public void Down_off_the_laptop_picture_onto_the_desktop_one_below_the_cursor_comes_back_straight_under_it()
+    {
+        // The swap as the laptop has it: its virtual display (0,0) shown on the middle display, its panel
+        // (-1436,1080 2880x1800) showing the desktop's virtual display, which is below the middle display on the
+        // desk (the whole picture is a target only while a window of the laptop is dragged).
+        var virtualDisplay = new DisplayRect(-957, 1080, 1920, 1200);
+        var displays = Desktop.Append(virtualDisplay).ToArray();
+        var picture = InputLayout.Lent("laptop-oscar", virtualDisplay, new DisplayRect(-1436, 1080, 2880, 1800), whileDragging: true);
+        var h = new CoordinatorHandover(displays, [picture, InputLayout.Lent("laptop-oscar", Desktop[1], new DisplayRect(0, 0, 1920, 1080))]);
+
+        var enter = Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(184, 1000));
+        var down = ClientHandover.Move(enter.Area!, enter.Peers, 184, 1079, 0, 5);
+        Assert.True(down.Left);
+
+        // The point it left at is on the laptop panel too, but nothing is dragged: back right under it, not through
+        // the panel's picture (each trip down and up again moved the cursor a third of the way to the left edge).
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, down.X, down.Y));
+        Assert.Equal(184, back.X);
+        Assert.True(back.Y >= 1080, $"landed at {back.X},{back.Y}");
+    }
+
+    [Fact]
     public void Coming_back_past_the_edge_of_a_window_of_that_machine_lands_off_it()
     {
         // A laptop window seen over display 3, smaller than over there (2/3): the pixel just left of it over there
