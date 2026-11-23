@@ -231,9 +231,14 @@ public sealed class KeyboardMouseShare : IDisposable
                         return true;
                     case MouseDecision.Forward forward:
                         EnqueueMove(forward.Dx, forward.Dy);
-                        if (_mirror.Position is not null)
+                        if (_mirror.Position is { } before)
                         {
-                            _mirror.Move(forward.Dx, forward.Dy, _remoteButtons != 0);
+                            if (!_mirror.Move(forward.Dx, forward.Dy, _remoteButtons != 0))
+                            {
+                                // Troubleshooting: the other machine should now give the cursor back ("back from" follows).
+                                var (machine, dx, dy) = (forward.Machine, forward.Dx, forward.Dy);
+                                Task.Run(() => _log($"[input] by this PC's sums the cursor leaves {machine} from ({before.X}, {before.Y}) moving {dx}, {dy}"));
+                            }
                             PublishPointer();
                         }
                         return true;
