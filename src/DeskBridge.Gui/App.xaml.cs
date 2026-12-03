@@ -78,6 +78,7 @@ public partial class App : Application
         var window = new MainWindow(options, settings);
         MainWindow = window;
         window.Closed += (_, _) => Shutdown();
+        SessionEnding += (_, _) => window.OnSessionEnding();
         if (options.SnapshotDir is null)
             _ = Task.Run(Installation.Register); // the Start menu shortcut and the Apps entry, with this version
 

@@ -34,6 +34,9 @@ public sealed unsafe class DesktopCapture : IDisposable
     /// </summary>
     public (int X, int Y, bool Visible) Pointer { get; private set; }
 
+    /// <summary>When the capture last reported the pointer (<see cref="Environment.TickCount64"/>).</summary>
+    public long PointerUpdated { get; private set; }
+
     /// <summary>The pointer's picture; <see cref="PointerVersion"/> changes with it.</summary>
     public PointerImage? PointerImage { get; private set; }
 
@@ -185,7 +188,10 @@ public sealed unsafe class DesktopCapture : IDisposable
         _holding = true;
 
         if (info.LastMouseUpdateTime != 0)
+        {
             Pointer = (info.PointerPosition.Position.X, info.PointerPosition.Position.Y, info.PointerPosition.Visible);
+            PointerUpdated = Environment.TickCount64;
+        }
         if (info.PointerShapeBufferSize > 0)
             ReadPointerShape(info.PointerShapeBufferSize);
         bool image = info.LastPresentTime != 0;

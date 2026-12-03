@@ -236,6 +236,24 @@ public class ControlChannelTests
     }
 
     [Fact]
+    public async Task A_session_from_this_PC_itself_is_not_a_peer_and_does_not_take_its_own_profile()
+    {
+        await using var m = new TwoMachines();
+
+        // The command line on the desktop, connected to its own agent (as the desktop itself).
+        await using var commandLine = await ControlClient.OpenAsync("127.0.0.1", m.Desktop.ControlPort, "desktop", "desktop",
+            ControlAuth.DecodeKey(m.Desktop.SharedKey));
+        Assert.IsType<OkMessage>(await commandLine.RequestAsync(new PingMessage()));
+        Assert.Null(m.DesktopAgent.Directory.Find("desktop"));
+
+        // The coordinator applies its profile with the directory of machines connected to it: here too.
+        var results = await Coordinator.SwitchProfileAsync(m.Config, m.Desktop, "work", m.DesktopAgent.Directory);
+        Assert.All(results, r => Assert.True(r.Ok, r.Message));
+        Assert.Equal("work", m.DesktopAgent.ActiveProfile);
+        Assert.True(commandLine.IsOpen);
+    }
+
+    [Fact]
     public async Task Only_the_coordinator_can_apply_a_profile()
     {
         await using var m = new TwoMachines();

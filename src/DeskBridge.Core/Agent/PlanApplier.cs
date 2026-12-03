@@ -22,6 +22,15 @@ public sealed class PlanApplier(
     /// </summary>
     public Func<string, bool>? IsConnected { get; set; }
 
+    /// <summary>
+    /// Where the plan's (0,0) is in this PC's desktop right now. A plan places virtual displays in the PC's original
+    /// arrangement, with its original primary display at (0,0); a profile that makes another display primary moves
+    /// the whole desktop. Before a profile is applied the original primary display is put back, but a virtual display
+    /// added later (a machine that connects) was placed by the plan's numbers in the moved desktop: the laptop panel
+    /// meant under displays 3 and 1 went under 1 and 2. Null: (0,0).
+    /// </summary>
+    public Func<(int X, int Y)>? DeskOffset { get; set; }
+
     /// <summary>The keys of the virtual displays in place here, in order.</summary>
     private IReadOnlyList<string> _placed = [];
 
@@ -34,7 +43,8 @@ public sealed class PlanApplier(
     private async Task SetVirtualDisplaysAsync(IReadOnlyList<VirtualDisplaySpec> displays, CancellationToken ct)
     {
         _placed = [];
-        await virtualDisplays.SetDisplaysAsync(displays, ct);
+        var (ox, oy) = displays.Count > 0 && DeskOffset is { } offset ? offset() : (0, 0);
+        await virtualDisplays.SetDisplaysAsync(ox == 0 && oy == 0 ? displays : displays.Select(d => d with { X = d.X + ox, Y = d.Y + oy }).ToList(), ct);
         _placed = displays.Select(d => d.Key).ToList();
     }
 
@@ -77,13 +87,14 @@ public sealed class PlanApplier(
     }
 
     /// <summary>
-    /// Undoes this machine's share of any plan: no streams and no virtual displays, the machine on its own
-    /// (the coordinator went away, or sharing was turned off).
+    /// Undoes this machine's share of any plan: no streams and no virtual displays (not even kept aside by the
+    /// driver), the machine on its own (the coordinator went away, or sharing was turned off).
     /// </summary>
     public async Task ReleaseAsync(CancellationToken ct = default)
     {
         await receiver.StopAllAsync(ct);
         await sender.StopAllAsync(ct);
-        await SetVirtualDisplaysAsync([], ct);
+        _placed = [];
+        await virtualDisplays.RemoveAllAsync(ct);
     }
 }

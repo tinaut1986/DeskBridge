@@ -49,17 +49,25 @@ public partial class MainWindow
             WatchSession();
         ShowFramesBox.IsChecked = _settings.ShowFrames;
         VideoAtOnceBox.IsChecked = _settings.VideoAtOnce;
+        StayAwakeBox.IsChecked = _settings.StayAwake;
+        KeepDisplaysOnBox.IsChecked = _settings.KeepDisplaysOn;
+        _power.Allow(_settings.StayAwake, _settings.KeepDisplaysOn);
         Platform.Windows.Video.VideoWindow.Immediate = _settings.VideoAtOnce;
         StartFrames();
         if (_options.SnapshotDir is null)
+            WatchHiddenFromCapture();
+        if (_options.SnapshotDir is null)
             SourceInitialized += (_, _) => _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
     }
+
+    private readonly Platform.Windows.Power _power = new();
 
     private AgentHost CreateAgent(LocalSettings local)
     {
         // Real virtual displays; streams are started by the coordinator after the profile is applied (the
         // machine that connects to it opens every video connection), the rest is still simulated.
         var applier = Simulated.Applier(AddLog, new Platform.Windows.VirtualDisplays.MttVirtualDisplays(AddLog));
+        applier.DeskOffset = DeskOffset;
         var agent = new AgentHost(local, applier, new OriginalArrangement(PlatformServices.DisplayDetector()), AddLog, _files);
         agent.ClipboardHandler = (from, message) => Dispatcher.InvokeAsync(() =>
         {
@@ -72,6 +80,12 @@ public partial class MainWindow
         agent.InputHandler = HandleInputAsync;
         agent.VideoHandler = HandleVideoAsync;
         agent.MaintenanceHandler = HandleMaintenanceAsync;
+        if (_options.SnapshotDir is null)
+        {
+            // While this PC is used, the connected machines stay awake (and this one, while one of them is used).
+            agent.IdleTime = Platform.Windows.Power.IdleTime;
+            agent.HoldAwake = _power.Hold;
+        }
         agent.PlanApplied += CheckVirtualDisplayDriver;
         agent.PlanApplied += OnPlanAppliedForPrimary;
         agent.PlanApplying += OnPlanApplyingForPrimary;
@@ -127,6 +141,16 @@ public partial class MainWindow
         var sentTo = results.Where(r => r.Ok).Select(r => MachineName(r.Machine)).ToList();
         if (sentTo.Count > 0)
             AddLog(L.T("Clipboard ({kind}) sent to {machines}.", ("kind", ClipboardKind(message)), ("machines", string.Join(", ", sentTo))));
+    }
+
+    private void StayAwake_Click(object sender, RoutedEventArgs e)
+    {
+        SaveUserSettings(_settings with
+        {
+            StayAwake = StayAwakeBox.IsChecked == true,
+            KeepDisplaysOn = KeepDisplaysOnBox.IsChecked == true,
+        });
+        _power.Allow(_settings.StayAwake, _settings.KeepDisplaysOn);
     }
 
     private void Sharing_Click(object sender, RoutedEventArgs e)

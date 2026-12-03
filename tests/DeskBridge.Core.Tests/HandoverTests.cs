@@ -370,7 +370,68 @@ public class HandoverTests
         Assert.Equal(2, enter.SpeedX);
 
         var up = ClientHandover.Move(enter.Area!, enter.Peers, 2000, 1, 0, -4);
-        Assert.Equal(new MouseDecision.Here(1000, 1078), h.Back(0.5, up.X, up.Y));
+        // Two rows above the edge (not on the row next to it): a pixel down does not hand it straight back.
+        Assert.Equal(new MouseDecision.Here(1000, 1077), h.Back(0.5, up.X, up.Y));
+    }
+
+    [Fact]
+    public void Coming_back_onto_the_edge_row_does_not_hand_the_cursor_straight_back()
+    {
+        // The laptop panel under the middle display, at its visual size (2880 pixels in 1920 on the desk).
+        var panel = InputLayout.Desk("laptop-oscar", Laptop[0], new VirtualPosition(0, 1080), 1920.0 / 2880);
+        var h = new CoordinatorHandover(Desktop, [panel]);
+
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(500, 1079));
+        // A pixel up from its top row: that point is on the edge row of the middle display, which leads to it.
+        var up = ClientHandover.Move(Laptop, [.. Desktop.Select(panel.ToClient)], 750, 0, 0, -1);
+        Assert.True(up.Left);
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, up.X, up.Y));
+        Assert.True(back.Y <= 1077, $"landed at {back.X},{back.Y}");
+
+        // Moving slowly from there (a pixel at a time, sideways or a step down) keeps it here.
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X + 1, back.Y));
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X, back.Y + 1));
+        Assert.Null(h.Remote);
+    }
+
+    [Fact]
+    public void Down_off_the_laptop_picture_onto_the_desktop_one_below_the_cursor_comes_back_straight_under_it()
+    {
+        // The swap as the laptop has it: its virtual display (0,0) shown on the middle display, its panel
+        // (-1436,1080 2880x1800) showing the desktop's virtual display, which is below the middle display on the
+        // desk (the whole picture is a target only while a window of the laptop is dragged).
+        var virtualDisplay = new DisplayRect(-957, 1080, 1920, 1200);
+        var displays = Desktop.Append(virtualDisplay).ToArray();
+        var picture = InputLayout.Lent("laptop-oscar", virtualDisplay, new DisplayRect(-1436, 1080, 2880, 1800), whileDragging: true);
+        var h = new CoordinatorHandover(displays, [picture, InputLayout.Lent("laptop-oscar", Desktop[1], new DisplayRect(0, 0, 1920, 1080))]);
+
+        var enter = Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(184, 1000));
+        var down = ClientHandover.Move(enter.Area!, enter.Peers, 184, 1079, 0, 5);
+        Assert.True(down.Left);
+
+        // The point it left at is on the laptop panel too, but nothing is dragged: back right under it, not through
+        // the panel's picture (each trip down and up again moved the cursor a third of the way to the left edge).
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, down.X, down.Y));
+        Assert.Equal(184, back.X);
+        Assert.True(back.Y >= 1080, $"landed at {back.X},{back.Y}");
+    }
+
+    [Fact]
+    public void Coming_back_past_the_edge_of_a_window_of_that_machine_lands_off_it()
+    {
+        // A laptop window seen over display 3, smaller than over there (2/3): the pixel just left of it over there
+        // rounds onto the window's first column here.
+        var island = InputLayout.Lent("laptop-oscar", new DisplayRect(1000, 200, 400, 300), new DisplayRect(1502, 302, 600, 450), island: true);
+        Assert.Equal(1000, island.ToDesk(1501, 600).X);
+        var h = new CoordinatorHandover(Desktop, [island]);
+
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(1200, 350));
+        var back = Assert.IsType<MouseDecision.Here>(h.Back(0.5, 1501, 600));
+        Assert.True(back.X <= 998, $"landed at {back.X},{back.Y}");
+
+        // Not shaking over and back: a pixel more towards the window is still here.
+        Assert.IsType<MouseDecision.Pass>(h.OnMouseMove(back.X + 1, back.Y));
+        Assert.Null(h.Remote);
     }
 
     [Fact]
@@ -470,5 +531,36 @@ public class HandoverTests
         // either way (dragging, the coordinator keeps the drag going and brings it back here).
         Assert.True(ClientHandover.Move(enter.Area!, enter.Peers, 300, 1, 0, -3, null, enter.AreaDesk, dragging: true).Left);
         Assert.True(ClientHandover.Move(enter.Area!, enter.Peers, 300, 1, 0, -3, null, enter.AreaDesk).Left);
+    }
+    [Fact]
+    public void A_window_opened_here_under_the_cursor_over_there_brings_the_cursor_back_onto_it()
+    {
+        // The laptop's 2880x1800 panel shown on the 1920x1080 middle display; the cursor goes over with nothing on top.
+        var lent = InputLayout.Lent("laptop-oscar", Desktop[1], new DisplayRect(0, 0, 2880, 1800));
+        var h = new CoordinatorHandover(Desktop, [lent]);
+        var enter = Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(960, 540));
+        Assert.Null(enter.Holes);
+
+        // No window of this PC there, or one elsewhere on that display: the cursor stays on the laptop.
+        Assert.Null(h.OntoWindowHere(1440, 900, []));
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(100, 100, 300, 200)]));
+        // Nor does a window on another display of this PC count.
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(1920, 0, 1920, 1080)]));
+        Assert.Equal("laptop-oscar", h.Remote);
+
+        // A window this PC opened on that display since, under the cursor: back here, at the same spot.
+        Assert.Equal(new MouseDecision.Here(960, 540), h.OntoWindowHere(1440, 900, [new DisplayRect(700, 400, 600, 400)]));
+        Assert.Null(h.Remote);
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(700, 400, 600, 400)])); // already here
+    }
+
+    [Fact]
+    public void A_window_of_this_PC_over_another_machine_past_the_edge_does_not_take_the_cursor_back()
+    {
+        var h = new CoordinatorHandover(Desktop, [LaptopAt(PlacementSide.Right)]);
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(3839, 540));
+        // Not a display showing the laptop: nothing of this PC can be on top of it.
+        Assert.Null(h.OntoWindowHere(10, 540, [new DisplayRect(0, 0, 3840, 1080)]));
+        Assert.Equal("laptop-oscar", h.Remote);
     }
 }

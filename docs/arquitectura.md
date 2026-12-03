@@ -83,6 +83,19 @@
 - **Pantallas virtuales según quién está conectado**: el coordinador solo crea las pantallas virtuales de las
   máquinas conectadas (`PlanApplier.IsConnected`). Las de una máquina que se conecta se ponen al momento; las
   de una que se va se quitan a los 10 s, por si vuelve enseguida.
+- **Sin suspensión mientras se usa otro equipo** (`StayAwake`): un equipo con actividad del usuario en el último
+  minuto (`GetLastInputInfo`; la entrada que DeskBridge le manda también cuenta) avisa cada 30 s a los conectados
+  (`AwakeMessage`, una notificación que las versiones antiguas y Android ignoran). Quien recibe el aviso mantiene
+  durante 100 s una petición de energía `PowerRequestSystemRequired` y `PowerRequestDisplayRequired` (se ve en
+  `powercfg /requests`), así que Windows no lo suspende ni apaga sus pantallas (una puede estar mostrando el equipo
+  en uso). El coordinador reenvía los avisos de sus clientes (marcados como reenviados, que no se
+  reenvían otra vez), para que un portátil en uso mantenga despierto al otro. Cada equipo puede desactivar en
+  General que lo mantengan despierto, o solo que le mantengan las pantallas encendidas (sigue avisando a los demás).
+- **Ventanas que se ocultan de las capturas** (`HiddenFromCapture`): algunas piden a Windows quedar fuera de
+  cualquier captura (`SetWindowDisplayAffinity`; la vista compacta de las reuniones de Teams). En una pantalla que
+  este PC envía a otro equipo nunca salen en la imagen y se perderían: cada segundo, sin botón pulsado, se devuelven a
+  la pantalla vista más cercana de este PC y se avisa con una nota junto a la ventana (8 s) y en el log. No es
+  una notificación de Windows: esas se retienen durante una llamada o con una app a pantalla completa. Su contenido no se puede mostrar.
 - **Escritorio seguro** (pantalla de bloqueo, avisos de UAC), opcional: un programa normal no puede capturarlo
   ni escribir en él. El servicio `DeskBridgeHelper` (SYSTEM) mantiene un ayudante (`--secure-helper`) en la
   sesión de la consola, con su token; el ayudante sigue el escritorio de entrada (`OpenInputDesktop`,
