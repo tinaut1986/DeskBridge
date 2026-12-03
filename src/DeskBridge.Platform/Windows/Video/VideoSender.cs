@@ -83,6 +83,66 @@ public sealed class VideoSender : IAsyncDisposable
     /// <summary>The desktop position of the monitor sent (its top-left corner).</summary>
     public (int X, int Y) Monitor => (_monitorX, _monitorY);
 
+    /// <summary>A pointer picture with nothing in it (the blank pointers that hide this PC's cursor).</summary>
+    private static bool IsBlank(Core.Video.PointerImage image)
+    {
+        if (image.Inverts)
+            return false;
+        for (int i = 3; i < image.Bgra.Length; i += 4)
+            if (image.Bgra[i] != 0)
+                return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Troubleshooting a pointer placed from Windows' cursor: where the capture last had it, next to where Windows has
+    /// the cursor.
+    /// </summary>
+    private string PointerReport(DesktopCapture capture)
+    {
+        var (px, py, visible) = capture.Pointer;
+        var info = new CursorInfo { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<CursorInfo>() };
+        string system = GetCursorInfo(ref info)
+            ? $"Windows has the cursor at ({info.X}, {info.Y}) {(info.Flags == 1 ? "shown" : info.Flags == 0 ? "hidden" : $"flags {info.Flags}")}, "
+              + (info.X >= _monitorX && info.X < _monitorX + capture.Width && info.Y >= _monitorY && info.Y < _monitorY + capture.Height
+                  ? "on this display" : "elsewhere")
+            : "Windows' cursor not readable";
+        return $"capture: {(visible ? "visible" : "not visible")} at ({px}, {py}) of this display ({_monitorX}, {_monitorY}); {system}";
+    }
+
+    /// <summary>
+    /// Where the pointer's picture goes on this display (its top-left corner) when Windows shows the cursor here but
+    /// the capture has it hidden, or somewhere else and no longer reports it: while an administrator prompt (a program running as SYSTEM) is
+    /// up, the capture stops following the pointer (it said "not visible", or kept it where it was, off the top
+    /// edge), and the picture of this display sent elsewhere had no pointer. Null otherwise.
+    /// </summary>
+    private (int X, int Y)? MissedPointer(DesktopCapture capture)
+    {
+        var info = new CursorInfo { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<CursorInfo>() };
+        bool read = GetCursorInfo(ref info);
+        int x = info.X - _monitorX, y = info.Y - _monitorY;
+        bool here = read && x >= 0 && y >= 0 && x < capture.Width && y < capture.Height;
+        var (px, py, visible) = capture.Pointer;
+        if (!here || info.Flags != 1 || capture.PointerImage is not { } image || IsBlank(image))
+            return null;
+        var (wx, wy) = (x - image.HotX, y - image.HotY);
+        // The capture lags Windows' cursor by a few pixels while it moves: only one it no longer reports counts.
+        if (visible && ((Math.Abs(px - wx) <= 8 && Math.Abs(py - wy) <= 8) || Environment.TickCount64 - capture.PointerUpdated < 150))
+            return null;
+        return (wx, wy);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CursorInfo
+    {
+        public uint Size, Flags;
+        public nint Cursor;
+        public int X, Y;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+
     /// <summary>The size of the picture sent (0 until the capture starts).</summary>
     public (int Width, int Height) Size { get; private set; }
 
@@ -212,6 +272,7 @@ public sealed class VideoSender : IAsyncDisposable
             var clock = System.Diagnostics.Stopwatch.StartNew();
             _clock = clock;
             (int, int, bool) pointer = default;
+            bool fromWindows = false; // the pointer is placed from Windows' cursor (see MissedPointer)
             int pointerVersion = 0;
             string? paused = null;
             var nextReport = TimeSpan.FromSeconds(3);
@@ -243,6 +304,8 @@ public sealed class VideoSender : IAsyncDisposable
                     nextReport,
                 }.Min();
                 int waitMs = _keyFrameWanted ? 0 : (int)Math.Clamp((wake - t).TotalMilliseconds, 0, MaxWaitMs);
+                if (fromWindows)
+                    waitMs = Math.Min(waitMs, (int)frameTime.TotalMilliseconds); // the capture does not wake for its moves
                 bool got = capture.TryAcquire(waitMs); // on the capture's own device: waiting here blocks nothing else
                 if (!got && capture.Paused is not null)
                     _stop.Token.WaitHandle.WaitOne(Math.Max(waitMs, 10)); // lost (lock screen, UAC...): no busy loop
@@ -282,12 +345,24 @@ public sealed class VideoSender : IAsyncDisposable
                 }
                 // At most once per frame time (the screen is looked at more often than that): a stream of small pointer
                 // packets made the receiver take each picture for one with the next already waiting, and skip it.
-                if (capture.Pointer != pointer
-                    && (capture.Pointer.Visible != pointer.Item3 || clock.Elapsed - lastPointer >= frameGap))
+                // Where the capture has lost a pointer Windows shows on this display (an administrator prompt is up),
+                // it is placed from Windows' cursor.
+                var seen = capture.Pointer;
+                bool wasFromWindows = fromWindows;
+                var missed = MissedPointer(capture);
+                fromWindows = missed is not null;
+                if (missed is { } m)
+                    seen = (m.X, m.Y, true);
+                if (fromWindows != wasFromWindows)
+                    _log(fromWindows
+                        ? $"[video] the capture does not see the pointer Windows shows on this display (an administrator prompt?): placed from Windows' cursor; {PointerReport(capture)}"
+                        : "[video] the capture sees the pointer again");
+                if (seen != pointer
+                    && (seen.Visible != pointer.Item3 || clock.Elapsed - lastPointer >= frameGap))
                 {
                     lastPointer = clock.Elapsed;
-                    pointer = capture.Pointer;
-                    var (px, py, visible) = capture.Pointer;
+                    pointer = seen;
+                    var (px, py, visible) = seen;
                     _ = _channel.SendAsync(VideoPacket.Pointer, VideoChannel.PointerBody(px, py, visible), default, _stop.Token);
                 }
                 var now = clock.Elapsed;
