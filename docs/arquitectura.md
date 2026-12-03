@@ -86,9 +86,10 @@
 - **Sin suspensión mientras se usa otro equipo** (`StayAwake`): un equipo con actividad del usuario en el último
   minuto (`GetLastInputInfo`; la entrada que DeskBridge le manda también cuenta) avisa cada 30 s a los conectados
   (`AwakeMessage`, una notificación que las versiones antiguas y Android ignoran). Quien recibe el aviso mantiene
-  durante 100 s una petición de energía `PowerRequestSystemRequired` (se ve en `powercfg /requests`), así que
-  Windows no lo suspende. El coordinador reenvía los avisos de sus clientes (marcados como reenviados, que no se
-  reenvían otra vez), para que un portátil en uso mantenga despierto al otro. Las pantallas se siguen apagando.
+  durante 100 s una petición de energía `PowerRequestSystemRequired` y `PowerRequestDisplayRequired` (se ve en
+  `powercfg /requests`), así que Windows no lo suspende ni apaga sus pantallas (una puede estar mostrando el equipo
+  en uso). El coordinador reenvía los avisos de sus clientes (marcados como reenviados, que no se
+  reenvían otra vez), para que un portátil en uso mantenga despierto al otro.
 - **Escritorio seguro** (pantalla de bloqueo, avisos de UAC), opcional: un programa normal no puede capturarlo
   ni escribir en él. El servicio `DeskBridgeHelper` (SYSTEM) mantiene un ayudante (`--secure-helper`) en la
   sesión de la consola, con su token; el ayudante sigue el escritorio de entrada (`OpenInputDesktop`,

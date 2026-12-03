@@ -4,8 +4,8 @@ using System.Runtime.Versioning;
 namespace DeskBridge.Platform.Windows;
 
 /// <summary>
-/// Whether the user is at this PC, and keeping it from going to sleep while another connected machine is in use
-/// (see <c>StayAwake</c>). The request shows in <c>powercfg /requests</c> with DeskBridge's reason.
+/// Whether the user is at this PC, and keeping it from going to sleep, and its displays from turning off, while
+/// another connected machine is in use (see <c>StayAwake</c>). The request shows in <c>powercfg /requests</c> with DeskBridge's reason.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class Power : IDisposable
@@ -36,7 +36,7 @@ public sealed class Power : IDisposable
         }
     }
 
-    /// <summary>Holds (true) or drops (false) the request that keeps the system awake. Any thread.</summary>
+    /// <summary>Holds (true) or drops (false) the request that keeps the system awake and the displays on. Any thread.</summary>
     public void Hold(bool awake)
     {
         lock (_lock)
@@ -64,11 +64,19 @@ public sealed class Power : IDisposable
                 if (_request == 0)
                     return;
             }
-            bool done = awake
-                ? PowerSetRequest(_request, PowerRequestSystemRequired)
-                : PowerClearRequest(_request, PowerRequestSystemRequired);
-            if (done)
-                _held = awake;
+            if (awake)
+            {
+                if (!PowerSetRequest(_request, PowerRequestSystemRequired))
+                    return;
+                PowerSetRequest(_request, PowerRequestDisplayRequired);
+            }
+            else
+            {
+                PowerClearRequest(_request, PowerRequestDisplayRequired);
+                if (!PowerClearRequest(_request, PowerRequestSystemRequired))
+                    return;
+            }
+            _held = awake;
         }
     }
 
@@ -79,14 +87,17 @@ public sealed class Power : IDisposable
             if (_request == 0)
                 return;
             if (_held)
+            {
+                PowerClearRequest(_request, PowerRequestDisplayRequired);
                 PowerClearRequest(_request, PowerRequestSystemRequired);
+            }
             CloseHandle(_request);
             _request = 0;
             _held = false;
         }
     }
 
-    private const int PowerRequestSystemRequired = 1;
+    private const int PowerRequestDisplayRequired = 0, PowerRequestSystemRequired = 1;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct LastInputInfo

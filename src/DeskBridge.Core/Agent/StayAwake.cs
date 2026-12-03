@@ -6,9 +6,9 @@ namespace DeskBridge.Core.Agent;
 /// Keeps the connected machines awake while one of them is in use. A machine someone is using does not go to
 /// sleep, but the others would (nobody touches them while the user works on another one): while this machine's
 /// user is active it tells the others every <see cref="TellEvery"/> (<see cref="AwakeMessage"/>), and a machine
-/// that heard it in the last <see cref="HoldFor"/> holds a power request so that Windows does not put it to sleep.
-/// The coordinator also passes on what its clients say, so a laptop in use keeps the other laptops awake too.
-/// Only the system is kept awake: displays still turn off as Windows has them set.
+/// that heard it in the last <see cref="HoldFor"/> holds a power request so that Windows neither puts it to sleep
+/// nor turns its displays off (one of them may be showing the machine in use). The coordinator also passes on what
+/// its clients say, so a laptop in use keeps the other laptops awake too.
 /// </summary>
 /// <remarks>Pure state; <see cref="AgentHost"/> runs it with the clock, the idle time and the sessions.</remarks>
 public sealed class StayAwake
