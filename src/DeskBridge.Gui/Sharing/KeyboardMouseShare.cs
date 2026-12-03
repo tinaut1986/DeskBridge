@@ -57,6 +57,8 @@ public sealed class KeyboardMouseShare : IDisposable
     private long _seq;
     private readonly Queue<(long Seq, int X, int Y)> _sentPositions = new(); // where the copy was after each batch sent
     private long _lastCorrectionLog;
+    private readonly Timer _watch;
+    private volatile IReadOnlyList<DisplayRect> _covered = []; // this PC's windows over the video, while the cursor is away
 
     /// <summary>
     /// The other machine says where the cursor really ended after batch <paramref name="cursor"/>.Seq: the copy moves
@@ -168,7 +170,7 @@ public sealed class KeyboardMouseShare : IDisposable
     {
         _logic = new CoordinatorHandover(displays, targets)
         {
-            WindowsOverVideo = () => VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList(),
+            WindowsOverVideo = CoveredNow,
         };
         _targets = targets;
         _sessionOf = sessionOf;
@@ -177,6 +179,61 @@ public sealed class KeyboardMouseShare : IDisposable
         VideoWindow.PointerCorrected += OnPointerCorrected;
         _hook = new GlobalInputHook(OnMouse, OnKey);
         _sender = Task.Run(SendLoopAsync);
+        _watch = new Timer(_ => Watch(), null, WatchMs, WatchMs);
+    }
+
+    private const int WatchMs = 100;
+
+    /// <summary>This PC's windows on top of the video right now (screen coordinates), kept for the hook's next moves.</summary>
+    private IReadOnlyList<DisplayRect> CoveredNow() =>
+        _covered = VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList();
+
+    /// <summary>
+    /// While the cursor is on another machine: keeps up with this PC's windows over the video (one opened there
+    /// meanwhile takes the cursor back at the next move over it, see <see cref="CoordinatorHandover.OntoWindowHere"/>).
+    /// </summary>
+    private void Watch()
+    {
+        if (Interlocked.Exchange(ref _watching, 1) == 1)
+            return; // the last look is still going
+        try
+        {
+            string? remote;
+            lock (_gate)
+                remote = _logic.Remote;
+            if (remote is null)
+            {
+                _covered = [];
+                return;
+            }
+            CoveredNow();
+        }
+        catch (Exception ex)
+        {
+            _log($"[input] watching the windows over the video failed: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _watching, 0);
+        }
+    }
+
+    private int _watching;
+
+    /// <summary>
+    /// The cursor is back on this PC at (<paramref name="x"/>, <paramref name="y"/>) without the other machine
+    /// giving it back: shown again there, and that machine lets go of everything. Under the gate.
+    /// </summary>
+    private void BackHere(int x, int y)
+    {
+        Settle(_parkedX, _parkedY);
+        InputInjector.SetCursor(x, y);
+        Pointer(hide: false);
+        _mirror.Clear();
+        PublishPointer();
+        _sentPositions.Clear();
+        Enqueue(new ReleaseItem());
+        _remoteButtons = 0;
     }
 
     /// <summary>New displays or machines (called periodically).</summary>
@@ -240,6 +297,16 @@ public sealed class KeyboardMouseShare : IDisposable
                                 Task.Run(() => _log($"[input] by this PC's sums the cursor leaves {machine} from ({before.X}, {before.Y}) moving {dx}, {dy}"));
                             }
                             PublishPointer();
+                            // Onto a window of this PC opened over the video since the cursor went (no button held
+                            // over there: a drag goes on as the other machine sees it).
+                            if (_remoteButtons == 0 && _mirror.Position is { } now
+                                && _logic.OntoWindowHere(now.X, now.Y, _covered) is { } onto)
+                            {
+                                var machine = forward.Machine;
+                                BackHere(onto.X, onto.Y);
+                                Task.Run(() => _log($"[input] onto a window of this PC over the video: keyboard and mouse back from {machine}, at ({onto.X}, {onto.Y})"));
+                                _remoteChanged(null);
+                            }
                         }
                         return true;
                     default:
@@ -346,13 +413,7 @@ public sealed class KeyboardMouseShare : IDisposable
                 emergency = _modifiersDown.Overlaps([VkShift, VkLShift, VkRShift]);
                 cameBack = _logic.Remote;
                 var (x, y) = _logic.ReturnHere();
-                Settle(_parkedX, _parkedY);
-                InputInjector.SetCursor(x, y);
-                Pointer(hide: false);
-                _mirror.Clear();
-                PublishPointer();
-                Enqueue(new ReleaseItem());
-                _remoteButtons = 0;
+                BackHere(x, y);
             }
             else if (!k.Down && _localDown.Remove(k.VirtualKey))
             {
@@ -572,6 +633,7 @@ public sealed class KeyboardMouseShare : IDisposable
             remote = _logic.Remote;
         if (remote is not null && _sessionOf(remote) is { } session)
             _ = session.NotifyAsync(new InputReleaseMessage());
+        _watch.Dispose();
         _hook.Dispose();
         VideoWindow.PointerCorrected -= OnPointerCorrected;
         VideoWindow.ClearLocalPointer();

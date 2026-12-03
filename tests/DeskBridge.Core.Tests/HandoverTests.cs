@@ -532,4 +532,35 @@ public class HandoverTests
         Assert.True(ClientHandover.Move(enter.Area!, enter.Peers, 300, 1, 0, -3, null, enter.AreaDesk, dragging: true).Left);
         Assert.True(ClientHandover.Move(enter.Area!, enter.Peers, 300, 1, 0, -3, null, enter.AreaDesk).Left);
     }
+    [Fact]
+    public void A_window_opened_here_under_the_cursor_over_there_brings_the_cursor_back_onto_it()
+    {
+        // The laptop's 2880x1800 panel shown on the 1920x1080 middle display; the cursor goes over with nothing on top.
+        var lent = InputLayout.Lent("laptop-oscar", Desktop[1], new DisplayRect(0, 0, 2880, 1800));
+        var h = new CoordinatorHandover(Desktop, [lent]);
+        var enter = Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(960, 540));
+        Assert.Null(enter.Holes);
+
+        // No window of this PC there, or one elsewhere on that display: the cursor stays on the laptop.
+        Assert.Null(h.OntoWindowHere(1440, 900, []));
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(100, 100, 300, 200)]));
+        // Nor does a window on another display of this PC count.
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(1920, 0, 1920, 1080)]));
+        Assert.Equal("laptop-oscar", h.Remote);
+
+        // A window this PC opened on that display since, under the cursor: back here, at the same spot.
+        Assert.Equal(new MouseDecision.Here(960, 540), h.OntoWindowHere(1440, 900, [new DisplayRect(700, 400, 600, 400)]));
+        Assert.Null(h.Remote);
+        Assert.Null(h.OntoWindowHere(1440, 900, [new DisplayRect(700, 400, 600, 400)])); // already here
+    }
+
+    [Fact]
+    public void A_window_of_this_PC_over_another_machine_past_the_edge_does_not_take_the_cursor_back()
+    {
+        var h = new CoordinatorHandover(Desktop, [LaptopAt(PlacementSide.Right)]);
+        Assert.IsType<MouseDecision.Enter>(h.OnMouseMove(3839, 540));
+        // Not a display showing the laptop: nothing of this PC can be on top of it.
+        Assert.Null(h.OntoWindowHere(10, 540, [new DisplayRect(0, 0, 3840, 1080)]));
+        Assert.Equal("laptop-oscar", h.Remote);
+    }
 }

@@ -368,6 +368,31 @@ public sealed class CoordinatorHandover
         return dx * dx + dy * dy;
     }
 
+    /// <summary>
+    /// The cursor is at (<paramref name="x"/>, <paramref name="y"/>) over there (that machine's coordinates, as the
+    /// pointer copy has it) and a window of this PC is on top of the video at that spot (<paramref name="covered"/>,
+    /// this PC's coordinates): it comes back here, onto that window. The other machine only knows the windows that
+    /// were there when the cursor went (<see cref="MouseDecision.Enter.Holes"/>): one opened or moved there since,
+    /// say a window this PC opens on the display under the cursor, could not be used until the cursor left the
+    /// display and came back. Null: it stays over there.
+    /// </summary>
+    public MouseDecision.Here? OntoWindowHere(int x, int y, IReadOnlyList<DisplayRect> covered)
+    {
+        if (_remote is not { } remote || covered.Count == 0)
+            return null;
+        foreach (var t in _targets)
+        {
+            if (t.Machine != remote.Machine || t.Island || t.WhileDragging || t.Lent is not { } l || !Inside(t.Displays[0], (x, y)))
+                continue;
+            var (dx, dy) = t.ToDesk(x, y);
+            if (!Inside(l, (dx, dy)) || !covered.Any(c => Inside(c, (dx, dy))))
+                continue;
+            _remote = null;
+            return new MouseDecision.Here(dx, dy);
+        }
+        return null;
+    }
+
     /// <summary>Takes the cursor back by hand (hotkey): it reappears where it left.</summary>
     public (int X, int Y) ReturnHere()
     {
