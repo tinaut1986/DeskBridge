@@ -16,7 +16,32 @@ public class PointerShapeTests
         Assert.Equal(new byte[] { 0, 0, 0, 255 }, Pixel(0));
         Assert.Equal(new byte[] { 255, 255, 255, 255 }, Pixel(1));
         Assert.Equal(0, Pixel(2)[3]);
-        Assert.Equal(new byte[] { 0, 0, 0, 255 }, Pixel(3));
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, Pixel(3)); // black for a receiver that cannot invert
+        Assert.Equal(new byte[] { 0, 0, 0, 1, 0, 0, 0, 0 }, image.Invert);
+    }
+
+    [Fact]
+    public void Shapes_without_inverted_pixels_carry_no_mask()
+    {
+        byte and = 0b0000_0000, xor = 0b0100_0000;
+        var image = PointerShapes.Convert(PointerShapes.Monochrome, 8, 2, 1, [and, xor])!;
+        Assert.Null(image.Invert);
+        Assert.Equal(16 + 8 * 4, image.ToBody().Length);
+    }
+
+    [Fact]
+    public void The_inverted_pixels_round_trip_through_a_packet()
+    {
+        byte and = 0b0011_0000, xor = 0b0101_0000;
+        var image = PointerShapes.Convert(PointerShapes.Monochrome, 8, 2, 1, [and, xor])! with { HotX = 2, HotY = 0 };
+        var body = image.ToBody();
+        Assert.Equal(16 + 8 * 4 + 1, body.Length);
+        var back = PointerImage.FromBody(body)!;
+        Assert.Equal(image.Bgra, back.Bgra);
+        Assert.Equal(image.Invert, back.Invert);
+        Assert.Equal((2, 0), (back.HotX, back.HotY));
+        // An older receiver reads the same picture without the mask (black where it inverts).
+        Assert.Null(PointerImage.FromBody(body[..^1])!.Invert);
     }
 
     [Fact]
@@ -44,5 +69,15 @@ public class PointerShapeTests
         Assert.Equal(255, image.Bgra[3]);   // replaces the screen
         Assert.Equal(0, image.Bgra[7]);     // XOR with black: no change
         Assert.Equal(255, image.Bgra[11]);  // XOR with a colour: shown as that colour
+        Assert.Null(image.Invert);
+    }
+
+    [Fact]
+    public void Masked_colour_xor_white_inverts_the_screen()
+    {
+        byte[] data = [255, 255, 255, 255, 1, 2, 3, 0];
+        var image = PointerShapes.Convert(PointerShapes.MaskedColor, 2, 1, 8, data)!;
+        Assert.Equal(new byte[] { 0, 0, 0, 255 }, image.Bgra[..4]);
+        Assert.Equal(new byte[] { 1, 0 }, image.Invert);
     }
 }

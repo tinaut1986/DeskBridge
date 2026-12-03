@@ -57,6 +57,13 @@ public sealed class AgentHost : IAsyncDisposable
             _linkedClients[session] = session.RemoteMachine;
             session.Closed += s => _linkedClients.TryRemove(s, out _);
         }
+        // A session from this PC itself (the coordinator applying a profile here, the command line) is not another
+        // machine: in the directory, the newest one replaced the other, and the coordinator sent its own profile
+        // over it. With the command line connected, the profile went there instead of to this agent, and was lost
+        // when the command ended (the profile was not put back here at start, and the other machines were shown
+        // copies of the main display instead of its virtual displays).
+        if (session.RemoteMachine == local.Machine)
+            return;
         Directory.Add(session);
     }
 
@@ -211,6 +218,70 @@ public sealed class AgentHost : IAsyncDisposable
     /// <summary>This machine's state for another machine troubleshooting it (set by the GUI; basic otherwise).</summary>
     public Func<DiagnosticsMessage>? DiagnosticsProvider { get; set; }
 
+    /// <summary>
+    /// How long since this machine's user last touched keyboard or mouse (null: unknown, never in use). Set before
+    /// <see cref="Start"/> to keep the other machines awake while this one is used (see <see cref="StayAwake"/>).
+    /// </summary>
+    public Func<TimeSpan?>? IdleTime { get; set; }
+
+    /// <summary>Keeps this machine from going to sleep (true) or lets it (false), while another one is in use.</summary>
+    public Action<bool>? HoldAwake { get; set; }
+
+    private readonly StayAwake _awake = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private Task? _awakeLoop;
+
+    private async Task StayAwakeLoopAsync(CancellationToken ct)
+    {
+        bool holding = false;
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            long lastTold = long.MinValue / 2;
+            do
+            {
+                long now = Environment.TickCount64;
+                bool hold = _awake.Hold(now);
+                if (hold != holding)
+                {
+                    holding = hold;
+                    HoldAwake?.Invoke(hold);
+                }
+                if (now - lastTold < (long)StayAwake.TellEvery.TotalMilliseconds)
+                    continue;
+                if (_awake.ToTell(IdleTime?.Invoke(), now) is not { } message)
+                    continue;
+                lastTold = now;
+                foreach (var machine in Directory.Connected)
+                {
+                    if (machine != local.Machine && Directory.Find(machine) is { } session)
+                        _ = NotifyQuietlyAsync(session, message);
+                }
+            }
+            while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (holding)
+                HoldAwake?.Invoke(false);
+        }
+    }
+
+    private static async Task NotifyQuietlyAsync(ControlSession session, ControlMessage message)
+    {
+        try
+        {
+            await session.NotifyAsync(message);
+        }
+        catch (ControlException)
+        {
+            // gone: the directory drops it
+        }
+    }
+
     /// <param name="listen">
     /// Accept incoming connections. Off is fine on a machine that only connects out; if the port is
     /// taken and <see cref="LocalSettings.ConnectTo"/> is set, the agent carries on without listening.
@@ -244,6 +315,9 @@ public sealed class AgentHost : IAsyncDisposable
             _reverse = new ReverseLink(local, host, port, HandleAsync, Directory, log);
             _reverse.Start();
         }
+
+        if (IdleTime is not null || HoldAwake is not null)
+            _awakeLoop = Task.Run(() => StayAwakeLoopAsync(_stopping.Token));
     }
 
     private async Task<ControlMessage> HandleAsync(string from, ControlMessage request, CancellationToken ct)
@@ -328,6 +402,10 @@ public sealed class AgentHost : IAsyncDisposable
                     ? new OkMessage()
                     : new ErrorMessage(L.T("This machine does not accept the clipboard of other machines."));
 
+            case AwakeMessage awake:
+                _awake.Heard(awake, IsLinkedClient(from), Environment.TickCount64);
+                return new OkMessage();
+
             case FileStartMessage or FileChunkMessage or FileEndMessage:
                 return files?.Handle(from, request)
                     ?? new ErrorMessage(L.T("This machine does not accept files from other machines. It can be enabled on it, in Sharing."));
@@ -340,6 +418,9 @@ public sealed class AgentHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         bool running = _server is not null || _reverse is not null;
+        _stopping.Cancel();
+        if (_awakeLoop is not null)
+            await _awakeLoop;
         if (_reverse is not null)
         {
             await _reverse.DisposeAsync();

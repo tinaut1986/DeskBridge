@@ -57,6 +57,10 @@ public sealed class KeyboardMouseShare : IDisposable
     private long _seq;
     private readonly Queue<(long Seq, int X, int Y)> _sentPositions = new(); // where the copy was after each batch sent
     private long _lastCorrectionLog;
+    private readonly Timer _watch;
+    private volatile IReadOnlyList<DisplayRect> _covered = []; // this PC's windows over the video, while the cursor is away
+    private string? _inputDesktop = "Default"; // the desktop with the input at the last look (null: not readable)
+    private int _strayLooks; // looks in a row that found this PC's cursor away from where it waits
 
     /// <summary>
     /// The other machine says where the cursor really ended after batch <paramref name="cursor"/>.Seq: the copy moves
@@ -168,7 +172,7 @@ public sealed class KeyboardMouseShare : IDisposable
     {
         _logic = new CoordinatorHandover(displays, targets)
         {
-            WindowsOverVideo = () => VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList(),
+            WindowsOverVideo = CoveredNow,
         };
         _targets = targets;
         _sessionOf = sessionOf;
@@ -177,6 +181,144 @@ public sealed class KeyboardMouseShare : IDisposable
         VideoWindow.PointerCorrected += OnPointerCorrected;
         _hook = new GlobalInputHook(OnMouse, OnKey);
         _sender = Task.Run(SendLoopAsync);
+        _watch = new Timer(_ => Watch(), null, WatchMs, WatchMs);
+        _stuckWatch = new Timer(_ => StuckOverVideo(), null, StuckWatchMs, StuckWatchMs);
+    }
+
+    private const int WatchMs = 100;
+
+    /// <summary>Often enough that the arrow shows over the video before the cursor has gone far into it.</summary>
+    private const int StuckWatchMs = 20;
+    private readonly Timer _stuckWatch;
+
+    /// <summary>This PC's windows on top of the video right now (screen coordinates), kept for the hook's next moves.</summary>
+    private IReadOnlyList<DisplayRect> CoveredNow() =>
+        _covered = VideoWindow.WindowsAbove().Select(w => new DisplayRect(w.X, w.Y, w.Width, w.Height)).ToList();
+
+    /// <summary>
+    /// While the cursor is on another machine: keeps up with this PC's windows over the video (one opened there
+    /// meanwhile takes the cursor back at the next move over it, see <see cref="CoordinatorHandover.OntoWindowHere"/>),
+    /// and takes the cursor back when this PC's own cursor moves without the hook seeing it. That happens when an
+    /// administrator prompt comes up: on the secure desktop, or on this one from a program running as SYSTEM, the hook
+    /// is not called for its input. The mouse then moved the hidden cursor here (the blank pointers are those of the
+    /// whole session), leaving only the buttons that light up to go by, and it could not come back here by itself.
+    /// </summary>
+    private void Watch()
+    {
+        if (Interlocked.Exchange(ref _watching, 1) == 1)
+            return; // the last look is still going
+        try
+        {
+            var desktop = Platform.Windows.Secure.InputDesktop.Name();
+            if (desktop != _inputDesktop)
+            {
+                _log($"[input] input desktop: {desktop ?? "not readable (the secure desktop)"}");
+                _inputDesktop = desktop;
+            }
+            string? remote, why = null;
+            lock (_gate)
+            {
+                remote = _logic.Remote;
+                if (remote is null)
+                {
+                    _covered = [];
+                    _strayLooks = 0;
+                    return;
+                }
+                var at = InputInjector.TryCursorPosition();
+                bool stray = at is not { } p || Math.Abs(p.X - _parkedX) > 2 || Math.Abs(p.Y - _parkedY) > 2;
+                _strayLooks = stray ? _strayLooks + 1 : 0;
+                if (_strayLooks >= 2)
+                {
+                    _strayLooks = 0;
+                    _logic.ReturnHere();
+                    // Left where the mouse took it (shown there), or where it waited when it cannot even be read.
+                    var (x, y) = at ?? (_parkedX, _parkedY);
+                    BackHere(x, y);
+                    why = at is null
+                        ? $"the secure desktop has the input (desktop {desktop ?? "not readable"})"
+                        : $"this PC's cursor moved to ({x}, {y}) without the hook seeing it (desktop {desktop ?? "not readable"}; an administrator prompt?)";
+                }
+            }
+            if (why is not null)
+            {
+                _log($"[input] {why}: keyboard and mouse back from {remote}");
+                _remoteChanged(null);
+                return;
+            }
+            CoveredNow();
+        }
+        catch (Exception ex)
+        {
+            _log($"[input] watching the windows over the video failed: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _watching, 0);
+        }
+    }
+
+    private int _watching;
+    private int _stuckLooks; // looks in a row that found this PC's cursor over the video, still on this PC
+
+    /// <summary>
+    /// The cursor is on this PC and stays over the video of another machine: the hook does not see the mouse (an
+    /// administrator prompt has the focus), so it does not go over there, and the video window hid it (the other
+    /// machine's pointer is drawn in the picture). Shown there then, so the prompt can still be reached.
+    /// </summary>
+    private void StuckOverVideo()
+    {
+        if (Interlocked.Exchange(ref _lookingStuck, 1) == 1)
+            return; // the last look is still going
+        try
+        {
+            bool over = false;
+            if (InputInjector.TryCursorPosition() is { } p)
+            {
+                lock (_gate)
+                    over = _logic.Remote is null && _logic.IsOverLent(p.X, p.Y);
+                over = over && VideoWindow.IsVideoAt(p.X, p.Y);
+            }
+            ShowOverVideo(over);
+        }
+        catch (Exception ex)
+        {
+            _log($"[input] watching the cursor over the video failed: {ex.Message}");
+        }
+        finally
+        {
+            Volatile.Write(ref _lookingStuck, 0);
+        }
+    }
+
+    private int _lookingStuck;
+
+    /// <summary>Two looks in a row (40 ms) over the video: the hook would have sent the cursor over by then.</summary>
+    private void ShowOverVideo(bool over)
+    {
+        _stuckLooks = over ? _stuckLooks + 1 : 0;
+        bool show = _stuckLooks >= 2;
+        if (show == VideoWindow.ShowLocalCursor)
+            return;
+        VideoWindow.ShowLocalCursor = show;
+        if (show)
+            Task.Run(() => _log("[input] this PC's cursor stays over the video without going to the other machine (an administrator prompt?): shown there"));
+    }
+
+    /// <summary>
+    /// The cursor is back on this PC at (<paramref name="x"/>, <paramref name="y"/>) without the other machine
+    /// giving it back: shown again there, and that machine lets go of everything. Under the gate.
+    /// </summary>
+    private void BackHere(int x, int y)
+    {
+        Settle(_parkedX, _parkedY);
+        InputInjector.SetCursor(x, y);
+        Pointer(hide: false);
+        _mirror.Clear();
+        PublishPointer();
+        _sentPositions.Clear();
+        Enqueue(new ReleaseItem());
+        _remoteButtons = 0;
     }
 
     /// <summary>New displays or machines (called periodically).</summary>
@@ -231,10 +373,25 @@ public sealed class KeyboardMouseShare : IDisposable
                         return true;
                     case MouseDecision.Forward forward:
                         EnqueueMove(forward.Dx, forward.Dy);
-                        if (_mirror.Position is not null)
+                        if (_mirror.Position is { } before)
                         {
-                            _mirror.Move(forward.Dx, forward.Dy, _remoteButtons != 0);
+                            if (!_mirror.Move(forward.Dx, forward.Dy, _remoteButtons != 0))
+                            {
+                                // Troubleshooting: the other machine should now give the cursor back ("back from" follows).
+                                var (machine, dx, dy) = (forward.Machine, forward.Dx, forward.Dy);
+                                Task.Run(() => _log($"[input] by this PC's sums the cursor leaves {machine} from ({before.X}, {before.Y}) moving {dx}, {dy}"));
+                            }
                             PublishPointer();
+                            // Onto a window of this PC opened over the video since the cursor went (no button held
+                            // over there: a drag goes on as the other machine sees it).
+                            if (_remoteButtons == 0 && _mirror.Position is { } now
+                                && _logic.OntoWindowHere(now.X, now.Y, _covered) is { } onto)
+                            {
+                                var machine = forward.Machine;
+                                BackHere(onto.X, onto.Y);
+                                Task.Run(() => _log($"[input] onto a window of this PC over the video: keyboard and mouse back from {machine}, at ({onto.X}, {onto.Y})"));
+                                _remoteChanged(null);
+                            }
                         }
                         return true;
                     default:
@@ -341,13 +498,7 @@ public sealed class KeyboardMouseShare : IDisposable
                 emergency = _modifiersDown.Overlaps([VkShift, VkLShift, VkRShift]);
                 cameBack = _logic.Remote;
                 var (x, y) = _logic.ReturnHere();
-                Settle(_parkedX, _parkedY);
-                InputInjector.SetCursor(x, y);
-                Pointer(hide: false);
-                _mirror.Clear();
-                PublishPointer();
-                Enqueue(new ReleaseItem());
-                _remoteButtons = 0;
+                BackHere(x, y);
             }
             else if (!k.Down && _localDown.Remove(k.VirtualKey))
             {
@@ -567,6 +718,9 @@ public sealed class KeyboardMouseShare : IDisposable
             remote = _logic.Remote;
         if (remote is not null && _sessionOf(remote) is { } session)
             _ = session.NotifyAsync(new InputReleaseMessage());
+        _watch.Dispose();
+        _stuckWatch.Dispose();
+        VideoWindow.ShowLocalCursor = false;
         _hook.Dispose();
         VideoWindow.PointerCorrected -= OnPointerCorrected;
         VideoWindow.ClearLocalPointer();

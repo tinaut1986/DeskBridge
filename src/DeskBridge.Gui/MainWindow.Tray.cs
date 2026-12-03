@@ -230,9 +230,10 @@ public partial class MainWindow
     }
 
     /// <summary>Tells the user about something that happened while the window may be hidden.</summary>
-    private void Notify(string text)
+    /// <param name="always">Also while the window is open (something the user just did, elsewhere on the screen).</param>
+    private void Notify(string text, bool always = false)
     {
-        if (_tray is not null && (!IsVisible || WindowState == WindowState.Minimized))
+        if (_tray is not null && (always || !IsVisible || WindowState == WindowState.Minimized))
             _tray.ShowBalloonTip(4000, "DeskBridge", text, Forms.ToolTipIcon.Info);
     }
 

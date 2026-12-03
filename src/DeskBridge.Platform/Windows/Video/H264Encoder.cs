@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using DeskBridge.Core.Video;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.MediaFoundation;
@@ -300,24 +301,49 @@ public sealed class H264Encoder : IDisposable
         _output(new EncodedFrame(bytes, sample.SampleTime, key));
     }
 
+    /// <summary>How long <see cref="Dispose"/> waits for the event thread to see the shutdown.</summary>
+    private static readonly TimeSpan EventThreadExit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Stops the encoder the way an asynchronous transform has to be stopped, and releases it only once nothing can
+    /// still be running inside it: the event thread has ended, and the work items the transform itself queued on
+    /// Media Foundation's threads have had time to finish (see <see cref="DelayedRelease"/>). Releasing it straight
+    /// after the shutdown killed the program on NVIDIA GPUs (an access violation in one of those work items).
+    /// </summary>
     public void Dispose()
     {
+        if (_stopping)
+            return;
         _stopping = true;
-        try
+        // Each step on its own: one that fails (the stream is already broken) must not skip the shutdown, without
+        // which releasing an asynchronous transform is never safe.
+        Step(() => _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0));
+        Step(() => _transform.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0));
+        Step(() => _transform.ProcessMessage(TMessageType.MessageNotifyEndStreaming, 0));
+        Step(() =>
         {
-            _transform.ProcessMessage(TMessageType.MessageNotifyEndOfStream, 0);
-            _transform.ProcessMessage(TMessageType.MessageCommandFlush, 0);
-            using (var shutdown = _transform.QueryInterfaceOrNull<IMFShutdown>())
-                shutdown?.Shutdown();
-        }
-        catch (SharpGen.Runtime.SharpGenException)
+            using var shutdown = _transform.QueryInterfaceOrNull<IMFShutdown>();
+            shutdown?.Shutdown();
+        });
+
+        // The event thread ends when its wait for the next event fails with "shut down". If it is still inside the
+        // transform after that, nothing is released: a little memory lost is better than freeing what it uses.
+        if (!_eventThread.Join(EventThreadExit))
+            return;
+        var release = new List<IDisposable> { _events, _transform };
+        release.AddRange(_pool);
+        release.Add(_needInput);
+        DelayedRelease.Shared.Release([.. release]);
+
+        static void Step(Action step)
         {
+            try
+            {
+                step();
+            }
+            catch (SharpGen.Runtime.SharpGenException)
+            {
+            }
         }
-        _eventThread.Join(1000);
-        _events.Dispose();
-        _transform.Dispose();
-        foreach (var t in _pool)
-            t.Dispose();
-        _needInput.Dispose();
     }
 }

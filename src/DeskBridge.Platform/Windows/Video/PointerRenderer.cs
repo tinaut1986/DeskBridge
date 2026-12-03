@@ -11,7 +11,9 @@ namespace DeskBridge.Platform.Windows.Video;
 
 /// <summary>
 /// Draws the other machine's mouse pointer over the video: its picture as a textured quad with alpha
-/// blending, on the swap chain's back buffer, after the video processor has drawn the frame.
+/// blending, on the swap chain's back buffer, after the video processor has drawn the frame. Pixels that invert
+/// the screen under them (<see cref="PointerImage.Invert"/>) are drawn in a second pass that inverts the video
+/// there, as Windows does: the text cursor shows white over a dark window and black over a light one.
 /// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed class PointerRenderer : IDisposable
@@ -38,9 +40,10 @@ internal sealed class PointerRenderer : IDisposable
     private readonly ID3D11PixelShader _ps;
     private readonly ID3D11Buffer _constants;
     private readonly ID3D11BlendState _blend;
+    private readonly ID3D11BlendState _invertBlend;
     private readonly ID3D11SamplerState _sampler;
-    private ID3D11Texture2D? _texture;
-    private ID3D11ShaderResourceView? _view;
+    private ID3D11Texture2D? _texture, _invertTexture;
+    private ID3D11ShaderResourceView? _view, _invertView;
     private (int W, int H) _size;
 
     public PointerRenderer(VideoDevice video)
@@ -53,6 +56,20 @@ internal sealed class PointerRenderer : IDisposable
         _ps = _device.CreatePixelShader(psCode.Span);
         _constants = _device.CreateBuffer(new BufferDescription(16, BindFlags.ConstantBuffer, ResourceUsage.Dynamic, CpuAccessFlags.Write));
         _blend = _device.CreateBlendState(BlendDescription.NonPremultiplied);
+        // White where the pointer inverts, transparent elsewhere: colour = white * (1 - screen) + screen * (1 - alpha).
+        var invert = new BlendDescription();
+        invert.RenderTarget[0] = new RenderTargetBlendDescription
+        {
+            BlendEnable = true,
+            SourceBlend = Blend.InverseDestinationColor,
+            DestinationBlend = Blend.InverseSourceAlpha,
+            BlendOperation = BlendOperation.Add,
+            SourceBlendAlpha = Blend.Zero,
+            DestinationBlendAlpha = Blend.One,
+            BlendOperationAlpha = BlendOperation.Add,
+            RenderTargetWriteMask = ColorWriteEnable.All,
+        };
+        _invertBlend = _device.CreateBlendState(invert);
         _sampler = _device.CreateSamplerState(SamplerDescription.LinearClamp);
     }
 
@@ -61,27 +78,50 @@ internal sealed class PointerRenderer : IDisposable
     {
         _view?.Dispose();
         _texture?.Dispose();
-        var handle = GCHandle.Alloc(image.Bgra, GCHandleType.Pinned);
+        _invertView?.Dispose();
+        _invertTexture?.Dispose();
+        (_invertView, _invertTexture) = (null, null);
+        var picture = image.Bgra;
+        if (image.Inverts)
+        {
+            // Those pixels are black in the picture (for receivers that cannot invert): left out of it here.
+            picture = (byte[])image.Bgra.Clone();
+            var white = new byte[picture.Length];
+            for (int i = 0; i < image.Invert!.Length; i++)
+            {
+                if (image.Invert[i] == 0)
+                    continue;
+                picture[i * 4 + 3] = 0;
+                white[i * 4] = white[i * 4 + 1] = white[i * 4 + 2] = white[i * 4 + 3] = 0xFF;
+            }
+            (_invertTexture, _invertView) = Upload(white, image.Width, image.Height);
+        }
+        (_texture, _view) = Upload(picture, image.Width, image.Height);
+        _size = (image.Width, image.Height);
+    }
+
+    private (ID3D11Texture2D, ID3D11ShaderResourceView) Upload(byte[] bgra, int width, int height)
+    {
+        var handle = GCHandle.Alloc(bgra, GCHandleType.Pinned);
         try
         {
-            _texture = _device.CreateTexture2D(new Texture2DDescription
+            var texture = _device.CreateTexture2D(new Texture2DDescription
             {
-                Width = (uint)image.Width,
-                Height = (uint)image.Height,
+                Width = (uint)width,
+                Height = (uint)height,
                 MipLevels = 1,
                 ArraySize = 1,
                 Format = Format.B8G8R8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
                 Usage = ResourceUsage.Immutable,
                 BindFlags = BindFlags.ShaderResource,
-            }, new SubresourceData(handle.AddrOfPinnedObject(), (uint)image.Width * 4));
+            }, new SubresourceData(handle.AddrOfPinnedObject(), (uint)width * 4));
+            return (texture, _device.CreateShaderResourceView(texture));
         }
         finally
         {
             handle.Free();
         }
-        _view = _device.CreateShaderResourceView(_texture);
-        _size = (image.Width, image.Height);
     }
 
     /// <summary>
@@ -117,6 +157,12 @@ internal sealed class PointerRenderer : IDisposable
         _context.PSSetShaderResource(0, _view);
         _context.PSSetSampler(0, _sampler);
         _context.Draw(4, 0);
+        if (_invertView is not null)
+        {
+            _context.OMSetBlendState(_invertBlend);
+            _context.PSSetShaderResource(0, _invertView);
+            _context.Draw(4, 0);
+        }
         _context.OMSetRenderTargets([], null);
     }
 
@@ -124,8 +170,11 @@ internal sealed class PointerRenderer : IDisposable
     {
         _view?.Dispose();
         _texture?.Dispose();
+        _invertView?.Dispose();
+        _invertTexture?.Dispose();
         _sampler.Dispose();
         _blend.Dispose();
+        _invertBlend.Dispose();
         _constants.Dispose();
         _ps.Dispose();
         _vs.Dispose();

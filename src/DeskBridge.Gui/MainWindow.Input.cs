@@ -104,7 +104,8 @@ public partial class MainWindow
             UpdateAgentStatus();
         }),
         DeskOffset,
-        () => _secureLink);
+        () => _secureLink,
+        AddLog);
 
     /// <summary>Called on the agent's connection thread for every keyboard and mouse sharing message.</summary>
     private Task HandleInputAsync(string from, ControlMessage message)

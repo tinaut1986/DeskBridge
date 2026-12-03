@@ -357,6 +357,20 @@ public partial class MainWindow
             _videoReceivers.TryRemove(key, out _);
             await receiver.DisposeAsync(); // its completion tells the sender to stop
         }
+        // The displays here that showed them too: a receiver taken out above is no longer the current one when it
+        // completes, so it never forgot its display. A profile applied again with the laptop on another display
+        // (after the displays were detected again) left the old one handing the cursor to the laptop's virtual
+        // display where it was before, and over there the cursor went through that ghost instead of coming back.
+        if (!_lentDisplays.IsEmpty || !_mirroredDisplays.IsEmpty)
+        {
+            _lentDisplays.Clear();
+            _mirroredDisplays.Clear();
+            await Dispatcher.InvokeAsync(() =>
+            {
+                RefreshInputTargets();
+                ScheduleRedraw();
+            });
+        }
     }
 
     /// <summary>A machine (re)connected: start the streams of the applied profile it sends.</summary>

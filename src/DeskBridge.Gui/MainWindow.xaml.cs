@@ -563,8 +563,10 @@ public partial class MainWindow : Window
         // The agent's loops run on the thread pool, so blocking briefly here cannot deadlock.
         StopAllVideoAsync().Wait(TimeSpan.FromSeconds(2));
         CloseFrames();
-        RestorePrimary(); // the displays show this PC again
+        _hiddenTimer?.Stop();
+        LeaveOnlyPhysicalDisplays(); // the displays show this PC again, and no virtual one is left for next time
         _agent?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2));
+        _power.Dispose();
         _updater.InstallOnExit();
         base.OnClosed(e);
     }

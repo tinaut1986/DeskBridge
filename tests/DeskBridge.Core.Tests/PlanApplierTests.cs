@@ -10,10 +10,19 @@ public class PlanApplierTests
     private sealed class RecordingDriver : IVirtualDisplayDriver
     {
         public List<List<string>> Calls { get; } = [];
+        public List<IReadOnlyList<VirtualDisplaySpec>> Specs { get; } = [];
+        public int Removals { get; private set; }
 
         public Task SetDisplaysAsync(IReadOnlyList<VirtualDisplaySpec> displays, CancellationToken ct = default)
         {
             Calls.Add(displays.Select(d => d.Key).ToList());
+            Specs.Add(displays);
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveAllAsync(CancellationToken ct = default)
+        {
+            Removals++;
             return Task.CompletedTask;
         }
     }
@@ -47,6 +56,29 @@ public class PlanApplierTests
     }
 
     [Fact]
+    public async Task A_virtual_display_added_after_the_primary_display_changed_is_placed_where_the_plan_means()
+    {
+        var config = LayoutPlannerTests.Example();
+        var plan = LayoutPlanner.Plan(config, "work");
+        var driver = new RecordingDriver();
+        var applier = Simulated.Applier(_ => { }, driver);
+        bool laptopHere = false;
+        applier.IsConnected = m => m == "desktop" || (m == "laptop" && laptopHere);
+        var offset = (X: 0, Y: 0);
+        applier.DeskOffset = () => offset;
+
+        await applier.ApplyAsync(config, plan, "desktop");
+        var planned = plan.VirtualDisplaysOf("desktop").Single(v => v.ForMachine == "laptop");
+
+        // The profile then made the display on the right primary: the original (0,0) is now at (-1920,0).
+        offset = (-1920, 0);
+        laptopHere = true;
+        Assert.True(await applier.RefreshVirtualDisplaysAsync(plan, "desktop", removing: false));
+        var placed = driver.Specs[^1].Single(v => v.Key == planned.Key);
+        Assert.Equal((planned.X - 1920, planned.Y), (placed.X, placed.Y));
+    }
+
+    [Fact]
     public async Task A_client_places_its_virtual_displays_whoever_is_connected()
     {
         var config = LayoutPlannerTests.Example();
@@ -59,5 +91,23 @@ public class PlanApplierTests
 
         Assert.Equal(2, driver.Calls[^1].Count);
         Assert.False(await applier.RefreshVirtualDisplaysAsync(plan, "laptop", removing: true));
+    }
+
+    [Fact]
+    public async Task On_its_own_the_machine_has_its_virtual_displays_removed_not_only_set_aside()
+    {
+        var config = LayoutPlannerTests.Example();
+        var driver = new RecordingDriver();
+        var applier = Simulated.Applier(_ => { }, driver);
+        applier.IsConnected = _ => false;
+
+        await applier.ApplyAsync(config, LayoutPlanner.Plan(config, "work"), "laptop");
+        Assert.Equal(0, driver.Removals);
+
+        // Independent machines, or its coordinator gone: none left with the driver either.
+        await applier.ReleaseAsync();
+        Assert.Equal(1, driver.Removals);
+        // Nothing placed any more: a refresh does not think they are still there.
+        Assert.True(await applier.RefreshVirtualDisplaysAsync(LayoutPlanner.Plan(config, "work"), "laptop", removing: true));
     }
 }
