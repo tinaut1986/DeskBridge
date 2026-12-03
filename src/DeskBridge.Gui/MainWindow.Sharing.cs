@@ -55,6 +55,8 @@ public partial class MainWindow
             SourceInitialized += (_, _) => _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
     }
 
+    private readonly Platform.Windows.Power _power = new();
+
     private AgentHost CreateAgent(LocalSettings local)
     {
         // Real virtual displays; streams are started by the coordinator after the profile is applied (the
@@ -73,6 +75,12 @@ public partial class MainWindow
         agent.InputHandler = HandleInputAsync;
         agent.VideoHandler = HandleVideoAsync;
         agent.MaintenanceHandler = HandleMaintenanceAsync;
+        if (_options.SnapshotDir is null)
+        {
+            // While this PC is used, the connected machines stay awake (and this one, while one of them is used).
+            agent.IdleTime = Platform.Windows.Power.IdleTime;
+            agent.HoldAwake = _power.Hold;
+        }
         agent.PlanApplied += CheckVirtualDisplayDriver;
         agent.PlanApplied += OnPlanAppliedForPrimary;
         agent.PlanApplying += OnPlanApplyingForPrimary;

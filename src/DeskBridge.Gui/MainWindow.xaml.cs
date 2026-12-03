@@ -565,6 +565,7 @@ public partial class MainWindow : Window
         CloseFrames();
         LeaveOnlyPhysicalDisplays(); // the displays show this PC again, and no virtual one is left for next time
         _agent?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2));
+        _power.Dispose();
         _updater.InstallOnExit();
         base.OnClosed(e);
     }

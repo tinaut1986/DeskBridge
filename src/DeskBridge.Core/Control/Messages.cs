@@ -48,6 +48,7 @@ namespace DeskBridge.Core.Control;
 [JsonDerivedType(typeof(FileChunkMessage), "fileChunk")]
 [JsonDerivedType(typeof(FileEndMessage), "fileEnd")]
 [JsonDerivedType(typeof(FileSavedMessage), "fileSaved")]
+[JsonDerivedType(typeof(AwakeMessage), "awake")]
 public abstract record ControlMessage;
 
 /// <summary>A request (or the reply to request <paramref name="Id"/>) inside an authenticated session.</summary>
@@ -236,6 +237,13 @@ public sealed record FileChunkMessage(Guid Transfer, long Offset, string DataBas
 public sealed record FileEndMessage(Guid Transfer, string Sha256) : ControlMessage;
 
 public sealed record FileSavedMessage(string Path) : ControlMessage;
+
+/// <summary>
+/// A notification: the sender is in use (its user is active), so this machine must not go to sleep for a while
+/// (see <see cref="Agent.StayAwake"/>). Versions that do not know it ignore it.
+/// </summary>
+/// <param name="Forwarded">Passed on by the coordinator from one of its clients: never passed on again.</param>
+public sealed record AwakeMessage(bool Forwarded = false) : ControlMessage;
 
 public static class ControlProtocol
 {
