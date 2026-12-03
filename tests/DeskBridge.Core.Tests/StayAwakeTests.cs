@@ -57,7 +57,19 @@ public class WindowsPowerTests
         using var power = new Platform.Windows.Power();
         power.Hold(true);
         Assert.True(power.Holding);
+        Assert.True(power.HoldingDisplays);
+
+        power.Allow(system: true, displays: false); // the user turns the displays switch off meanwhile
+        Assert.True(power.Holding);
+        Assert.False(power.HoldingDisplays);
+        power.Allow(system: false, displays: true); // and keeping awake: nothing held, even displays
+        Assert.False(power.Holding);
+        Assert.False(power.HoldingDisplays);
+        power.Allow(system: true, displays: true);
+        Assert.True(power.HoldingDisplays);
+
         power.Hold(false);
         Assert.False(power.Holding);
+        Assert.False(power.HoldingDisplays);
     }
 }

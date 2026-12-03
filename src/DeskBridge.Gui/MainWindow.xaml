@@ -753,6 +753,20 @@
                             </CheckBox>
                         </Border>
                         <Border Style="{StaticResource Row}">
+                            <StackPanel>
+                                <CheckBox x:Name="StayAwakeBox" Style="{StaticResource Switch}" Click="StayAwake_Click">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource RowTitle}" Text="{l:T 'Do not let this PC sleep while another connected machine is in use'}" />
+                                        <TextBlock Style="{StaticResource Hint}" Text="{l:T 'While you work on another machine, this one stays ready: it does not go to sleep. Once nobody uses any of them, Windows’ own power settings apply again within a couple of minutes.'}" />
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="KeepDisplaysOnBox" Style="{StaticResource Switch}" Click="StayAwake_Click" Margin="0,10,0,0"
+                                          IsEnabled="{Binding IsChecked, ElementName=StayAwakeBox}">
+                                    <TextBlock Style="{StaticResource RowTitle}" Text="{l:T 'Keep its displays on too'}" />
+                                </CheckBox>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Row}">
                             <CheckBox x:Name="StartWithWindowsMenu" Style="{StaticResource Switch}" Click="StartWithWindows_Click">
                                 <TextBlock Style="{StaticResource RowTitle}" Text="{l:T 'Start with Windows'}" />
                             </CheckBox>

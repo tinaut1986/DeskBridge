@@ -49,6 +49,9 @@ public partial class MainWindow
             WatchSession();
         ShowFramesBox.IsChecked = _settings.ShowFrames;
         VideoAtOnceBox.IsChecked = _settings.VideoAtOnce;
+        StayAwakeBox.IsChecked = _settings.StayAwake;
+        KeepDisplaysOnBox.IsChecked = _settings.KeepDisplaysOn;
+        _power.Allow(_settings.StayAwake, _settings.KeepDisplaysOn);
         Platform.Windows.Video.VideoWindow.Immediate = _settings.VideoAtOnce;
         StartFrames();
         if (_options.SnapshotDir is null)
@@ -136,6 +139,16 @@ public partial class MainWindow
         var sentTo = results.Where(r => r.Ok).Select(r => MachineName(r.Machine)).ToList();
         if (sentTo.Count > 0)
             AddLog(L.T("Clipboard ({kind}) sent to {machines}.", ("kind", ClipboardKind(message)), ("machines", string.Join(", ", sentTo))));
+    }
+
+    private void StayAwake_Click(object sender, RoutedEventArgs e)
+    {
+        SaveUserSettings(_settings with
+        {
+            StayAwake = StayAwakeBox.IsChecked == true,
+            KeepDisplaysOn = KeepDisplaysOnBox.IsChecked == true,
+        });
+        _power.Allow(_settings.StayAwake, _settings.KeepDisplaysOn);
     }
 
     private void Sharing_Click(object sender, RoutedEventArgs e)

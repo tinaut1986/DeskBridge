@@ -14,7 +14,7 @@ public sealed class Power : IDisposable
 
     private readonly object _lock = new();
     private nint _request;
-    private bool _held;
+    private bool _wanted, _allowSystem = true, _allowDisplays = true, _heldSystem, _heldDisplays;
 
     /// <summary>Time since the last keyboard or mouse input in this session (input DeskBridge sends here counts too).</summary>
     public static TimeSpan? IdleTime()
@@ -26,58 +26,90 @@ public sealed class Power : IDisposable
         return TimeSpan.FromMilliseconds(elapsed);
     }
 
-    /// <summary>The request is held now.</summary>
+    /// <summary>The system is kept awake now.</summary>
     public bool Holding
     {
         get
         {
             lock (_lock)
-                return _held;
+                return _heldSystem;
         }
     }
 
-    /// <summary>Holds (true) or drops (false) the request that keeps the system awake and the displays on. Any thread.</summary>
+    /// <summary>The displays are kept on now.</summary>
+    public bool HoldingDisplays
+    {
+        get
+        {
+            lock (_lock)
+                return _heldDisplays;
+        }
+    }
+
+    /// <summary>Another connected machine is in use (true) or no longer (false). Any thread.</summary>
     public void Hold(bool awake)
     {
         lock (_lock)
         {
-            if (awake == _held)
-                return;
-            if (_request == 0)
-            {
-                var context = new ReasonContext
-                {
-                    Version = 0, // POWER_REQUEST_CONTEXT_VERSION
-                    Flags = 1, // POWER_REQUEST_CONTEXT_SIMPLE_STRING
-                    SimpleReasonString = Marshal.StringToHGlobalUni(Reason),
-                };
-                try
-                {
-                    _request = PowerCreateRequest(ref context);
-                    if (_request == -1)
-                        _request = 0;
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(context.SimpleReasonString);
-                }
-                if (_request == 0)
-                    return;
-            }
-            if (awake)
-            {
-                if (!PowerSetRequest(_request, PowerRequestSystemRequired))
-                    return;
-                PowerSetRequest(_request, PowerRequestDisplayRequired);
-            }
-            else
-            {
-                PowerClearRequest(_request, PowerRequestDisplayRequired);
-                if (!PowerClearRequest(_request, PowerRequestSystemRequired))
-                    return;
-            }
-            _held = awake;
+            _wanted = awake;
+            Apply();
         }
+    }
+
+    /// <summary>
+    /// What this PC's user allows: keeping the system awake, and the displays on too (only with the system). Takes
+    /// effect at once, also while held. Any thread.
+    /// </summary>
+    public void Allow(bool system, bool displays)
+    {
+        lock (_lock)
+        {
+            _allowSystem = system;
+            _allowDisplays = displays;
+            Apply();
+        }
+    }
+
+    private void Apply()
+    {
+        bool system = _wanted && _allowSystem;
+        bool displays = system && _allowDisplays;
+        if (system == _heldSystem && displays == _heldDisplays)
+            return;
+        if (_request == 0 && !Create())
+            return;
+        Set(ref _heldDisplays, displays && _heldDisplays, PowerRequestDisplayRequired); // displays off first
+        Set(ref _heldSystem, system, PowerRequestSystemRequired);
+        Set(ref _heldDisplays, displays, PowerRequestDisplayRequired);
+    }
+
+    private void Set(ref bool held, bool want, int type)
+    {
+        if (want == held)
+            return;
+        if (want ? PowerSetRequest(_request, type) : PowerClearRequest(_request, type))
+            held = want;
+    }
+
+    private bool Create()
+    {
+        var context = new ReasonContext
+        {
+            Version = 0, // POWER_REQUEST_CONTEXT_VERSION
+            Flags = 1, // POWER_REQUEST_CONTEXT_SIMPLE_STRING
+            SimpleReasonString = Marshal.StringToHGlobalUni(Reason),
+        };
+        try
+        {
+            _request = PowerCreateRequest(ref context);
+            if (_request == -1)
+                _request = 0;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(context.SimpleReasonString);
+        }
+        return _request != 0;
     }
 
     public void Dispose()
@@ -86,14 +118,11 @@ public sealed class Power : IDisposable
         {
             if (_request == 0)
                 return;
-            if (_held)
-            {
-                PowerClearRequest(_request, PowerRequestDisplayRequired);
-                PowerClearRequest(_request, PowerRequestSystemRequired);
-            }
+            _wanted = false;
+            Apply();
             CloseHandle(_request);
             _request = 0;
-            _held = false;
+            _heldSystem = _heldDisplays = false;
         }
     }
 

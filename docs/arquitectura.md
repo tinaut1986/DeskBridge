@@ -89,7 +89,8 @@
   durante 100 s una petición de energía `PowerRequestSystemRequired` y `PowerRequestDisplayRequired` (se ve en
   `powercfg /requests`), así que Windows no lo suspende ni apaga sus pantallas (una puede estar mostrando el equipo
   en uso). El coordinador reenvía los avisos de sus clientes (marcados como reenviados, que no se
-  reenvían otra vez), para que un portátil en uso mantenga despierto al otro.
+  reenvían otra vez), para que un portátil en uso mantenga despierto al otro. Cada equipo puede desactivar en
+  General que lo mantengan despierto, o solo que le mantengan las pantallas encendidas (sigue avisando a los demás).
 - **Escritorio seguro** (pantalla de bloqueo, avisos de UAC), opcional: un programa normal no puede capturarlo
   ni escribir en él. El servicio `DeskBridgeHelper` (SYSTEM) mantiene un ayudante (`--secure-helper`) en la
   sesión de la consola, con su token; el ayudante sigue el escritorio de entrada (`OpenInputDesktop`,

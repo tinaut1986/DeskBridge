@@ -29,6 +29,8 @@ public enum ThemeChoice { System, Light, Dark }
 /// <param name="UseRemoteMic">On a client: the coordinator's microphone comes out of VB-CABLE here.</param>
 /// <param name="ShowFrames">Each display gets a thin border in the colour of the machine it belongs to.</param>
 /// <param name="VideoAtOnce">On the coordinator: video goes on screen at once, not at the monitor's next refresh (may tear).</param>
+/// <param name="StayAwake">This PC does not go to sleep while another connected machine is in use.</param>
+/// <param name="KeepDisplaysOn">With <paramref name="StayAwake"/>: its displays do not turn off either.</param>
 /// <param name="CloseToTray">Closing the window keeps DeskBridge running in the notification area.</param>
 /// <param name="ScreensPaused">
 /// On the coordinator: the applied profile stays chosen but no machine shows another's screen (no virtual
@@ -55,7 +57,9 @@ public sealed record UserSettings(
     bool ShowFrames = true,
     bool VideoAtOnce = false,
     bool ScreensPaused = false,
-    bool Independent = false)
+    bool Independent = false,
+    bool StayAwake = true,
+    bool KeepDisplaysOn = true)
 {
     public static string DefaultPath => Path.Combine(AppPaths.Directory, "settings.json");
 
