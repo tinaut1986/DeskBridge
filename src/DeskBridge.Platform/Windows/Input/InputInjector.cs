@@ -24,6 +24,9 @@ public sealed class InputInjector
 
     public static void SetCursor(int x, int y) => SetCursorPos(x, y);
 
+    /// <summary>Where the cursor is, or null when this process cannot read it (the secure desktop has the input).</summary>
+    public static (int X, int Y)? TryCursorPosition() => GetCursorPos(out var p) ? (p.X, p.Y) : null;
+
     /// <summary>
     /// Moves the cursor to an absolute point (physical pixels), as a real mouse move. While a window of an app
     /// running as administrator has the focus (and this one does not), Windows drops injected input: the cursor

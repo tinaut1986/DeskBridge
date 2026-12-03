@@ -130,6 +130,12 @@ public sealed class VideoWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// This PC's cursor stays over the video instead of going to the machine shown (an administrator prompt has the
+    /// focus, and the coordinator's hook does not see the mouse): the video windows show it instead of hiding it.
+    /// </summary>
+    public static volatile bool ShowLocalCursor;
+
     /// <summary>No video window draws a pointer of its own any more.</summary>
     public static void ClearLocalPointer() => SetLocalPointer(int.MinValue, int.MinValue, null);
 
@@ -423,7 +429,8 @@ public sealed class VideoWindow : IDisposable
                 _resized = true;
                 break;
             case WmSetCursor when _monitor is not null:
-                SetCursor(0); // the remote pointer is drawn in the picture
+                // The remote pointer is drawn in the picture; this PC's own one only when it stays over the video.
+                SetCursor(ShowLocalCursor ? LoadCursorW(0, 32512 /* IDC_ARROW */) : 0);
                 return 1;
             case WmClose:
                 DestroyWindow(hwnd);
