@@ -3,6 +3,7 @@
   "'{machine}' has no visible display in profile '{profile}'.": "在方案「{profile}」中，「{machine}」沒有可見的螢幕。",
   "'{path}' does not say which machine this is or has no shared key.": "「{path}」未說明本機是哪台電腦，或沒有共用金鑰。",
   "'{path}' is empty.": "「{path}」是空的。",
+  "'{window}' hides itself from screen captures, so it cannot be shown on another machine. It was moved back to a display of this PC.": "'{window}' 會在螢幕擷取中隱藏自己，因此無法在另一台電腦上顯示。已將它移回此電腦的螢幕。",
   "A machine has no id.": "有一台電腦沒有 ID。",
   "A new key means pasting it again on every other machine. Continue?": "使用新金鑰表示要在其他每台電腦上重新貼上。要繼續嗎？",
   "A profile has no name.": "有一個方案沒有名稱。",

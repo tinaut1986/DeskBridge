@@ -55,6 +55,8 @@ public partial class MainWindow
         Platform.Windows.Video.VideoWindow.Immediate = _settings.VideoAtOnce;
         StartFrames();
         if (_options.SnapshotDir is null)
+            WatchHiddenFromCapture();
+        if (_options.SnapshotDir is null)
             SourceInitialized += (_, _) => _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
     }
 
