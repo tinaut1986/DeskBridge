@@ -94,7 +94,8 @@
 - **Ventanas que se ocultan de las capturas** (`HiddenFromCapture`): algunas piden a Windows quedar fuera de
   cualquier captura (`SetWindowDisplayAffinity`; la vista compacta de las reuniones de Teams). En una pantalla que
   este PC envía a otro equipo nunca salen en la imagen y se perderían: cada segundo, sin botón pulsado, se devuelven a
-  la pantalla vista más cercana de este PC y se avisa (log y notificación). Su contenido no se puede mostrar.
+  la pantalla vista más cercana de este PC y se avisa con una nota junto a la ventana (8 s) y en el log. No es
+  una notificación de Windows: esas se retienen durante una llamada o con una app a pantalla completa. Su contenido no se puede mostrar.
 - **Escritorio seguro** (pantalla de bloqueo, avisos de UAC), opcional: un programa normal no puede capturarlo
   ni escribir en él. El servicio `DeskBridgeHelper` (SYSTEM) mantiene un ayudante (`--secure-helper`) en la
   sesión de la consola, con su token; el ayudante sigue el escritorio de entrada (`OpenInputDesktop`,
