@@ -16,10 +16,10 @@ public static class HiddenFromCapture
 {
     /// <param name="sent">This PC's displays whose picture goes to another machine.</param>
     /// <param name="seen">Displays of this PC that are seen here (not sent, not covered by a video window).</param>
-    /// <param name="moved">For each window moved: its title.</param>
+    /// <param name="moved">For each window moved: its title, and where it is now.</param>
     /// <returns>How many windows were moved.</returns>
     public static int Run(IReadOnlyList<(int X, int Y, int Width, int Height)> sent,
-        IReadOnlyList<(int X, int Y, int Width, int Height)> seen, Action<string> moved)
+        IReadOnlyList<(int X, int Y, int Width, int Height)> seen, Action<string, (int X, int Y, int Width, int Height)> moved)
     {
         if (sent.Count == 0 || seen.Count == 0)
             return 0;
@@ -60,7 +60,8 @@ public static class HiddenFromCapture
             if (maximized)
                 ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
             count++;
-            moved(Title(hwnd));
+            var now = GetWindowRect(hwnd, out r) ? (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) : (x, y, w, h);
+            moved(Title(hwnd), now);
         }
         return count;
     }
