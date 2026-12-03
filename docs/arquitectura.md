@@ -91,6 +91,10 @@
   en uso). El coordinador reenvía los avisos de sus clientes (marcados como reenviados, que no se
   reenvían otra vez), para que un portátil en uso mantenga despierto al otro. Cada equipo puede desactivar en
   General que lo mantengan despierto, o solo que le mantengan las pantallas encendidas (sigue avisando a los demás).
+- **Ventanas que se ocultan de las capturas** (`HiddenFromCapture`): algunas piden a Windows quedar fuera de
+  cualquier captura (`SetWindowDisplayAffinity`; la vista compacta de las reuniones de Teams). En una pantalla que
+  este PC envía a otro equipo nunca salen en la imagen y se perderían: cada segundo, sin botón pulsado, se devuelven a
+  la pantalla vista más cercana de este PC y se avisa (log y notificación). Su contenido no se puede mostrar.
 - **Escritorio seguro** (pantalla de bloqueo, avisos de UAC), opcional: un programa normal no puede capturarlo
   ni escribir en él. El servicio `DeskBridgeHelper` (SYSTEM) mantiene un ayudante (`--secure-helper`) en la
   sesión de la consola, con su token; el ayudante sigue el escritorio de entrada (`OpenInputDesktop`,

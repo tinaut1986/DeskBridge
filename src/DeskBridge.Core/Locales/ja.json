@@ -3,6 +3,7 @@
   "'{machine}' has no visible display in profile '{profile}'.": "プロファイル「{profile}」に、「{machine}」の表示されるディスプレイがありません。",
   "'{path}' does not say which machine this is or has no shared key.": "「{path}」には、どのマシンかが記載されていないか、共有キーがありません。",
   "'{path}' is empty.": "「{path}」は空です。",
+  "'{window}' hides itself from screen captures, so it cannot be shown on another machine. It was moved back to a display of this PC.": "'{window}' は画面キャプチャに映らないよう設定されているため、別のマシンには表示できません。この PC の画面に戻しました。",
   "A machine has no id.": "ID のないマシンがあります。",
   "A new key means pasting it again on every other machine. Continue?": "新しいキーにすると、他のすべてのマシンで貼り付け直す必要があります。続行しますか？",
   "A profile has no name.": "名前のないプロファイルがあります。",

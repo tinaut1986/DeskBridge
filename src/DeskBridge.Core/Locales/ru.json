@@ -3,6 +3,7 @@
   "'{machine}' has no visible display in profile '{profile}'.": "У компьютера «{machine}» нет видимого дисплея в профиле «{profile}».",
   "'{path}' does not say which machine this is or has no shared key.": "В «{path}» не указано, какой это компьютер, или нет общего ключа.",
   "'{path}' is empty.": "Файл «{path}» пуст.",
+  "'{window}' hides itself from screen captures, so it cannot be shown on another machine. It was moved back to a display of this PC.": "'{window}' скрывается от снимков экрана, поэтому её нельзя показать на другом компьютере. Она возвращена на экран этого ПК.",
   "A machine has no id.": "У компьютера нет идентификатора.",
   "A new key means pasting it again on every other machine. Continue?": "Новый ключ придётся заново вставить на каждом другом компьютере. Продолжить?",
   "A profile has no name.": "У профиля нет имени.",

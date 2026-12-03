@@ -3,6 +3,7 @@
   "'{machine}' has no visible display in profile '{profile}'.": "'{machine}' no tiene ninguna pantalla visible en el perfil '{profile}'.",
   "'{path}' does not say which machine this is or has no shared key.": "'{path}' no indica qué equipo es este o no tiene clave compartida.",
   "'{path}' is empty.": "'{path}' está vacío.",
+  "'{window}' hides itself from screen captures, so it cannot be shown on another machine. It was moved back to a display of this PC.": "'{window}' se oculta de las capturas de pantalla, así que no se puede mostrar en otro equipo. Se ha devuelto a una pantalla de este PC.",
   "A machine has no id.": "Un equipo no tiene id.",
   "A new key means pasting it again on every other machine. Continue?": "Una clave nueva obliga a volver a pegarla en todos los demás equipos. ¿Continuar?",
   "A profile has no name.": "Un perfil no tiene nombre.",

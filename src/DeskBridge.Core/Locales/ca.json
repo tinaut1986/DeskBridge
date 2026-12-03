@@ -3,6 +3,7 @@
   "'{machine}' has no visible display in profile '{profile}'.": "'{machine}' no té cap pantalla visible al perfil '{profile}'.",
   "'{path}' does not say which machine this is or has no shared key.": "'{path}' no indica quin equip és aquest o no té clau compartida.",
   "'{path}' is empty.": "'{path}' està buit.",
+  "'{window}' hides itself from screen captures, so it cannot be shown on another machine. It was moved back to a display of this PC.": "'{window}' s’amaga de les captures de pantalla, així que no es pot mostrar en un altre equip. S’ha tornat a una pantalla d’aquest PC.",
   "A machine has no id.": "Un equip no té id.",
   "A new key means pasting it again on every other machine. Continue?": "Una clau nova obliga a tornar-la a enganxar a tots els altres equips. Vols continuar?",
   "A profile has no name.": "Un perfil no té nom.",
