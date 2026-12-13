@@ -75,6 +75,13 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         Placed.Clear();
         PlacedDevices.Clear();
         bool installed = await Task.Run(IsInstalled, ct);
+        if (!installed && displays.Count > 0 && await Task.Run(() => EnableDisabledDriver(log), ct))
+        {
+            for (int i = 0; i < 20 && !(installed = await Task.Run(IsInstalled, ct)); i++)
+                await Task.Delay(500, ct);
+            log(installed ? "[virtual displays] the Virtual Display Driver is enabled again"
+                          : "[virtual displays] the Virtual Display Driver did not answer after enabling it");
+        }
         if (!installed && displays.Count > 0 && await Task.Run(RestartStoppedDriver, ct))
         {
             for (int i = 0; i < 20 && !(installed = await Task.Run(IsInstalled, ct)); i++)
@@ -216,9 +223,9 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     /// <summary>
     /// The driver keeps no monitors at all (see <see cref="IVirtualDisplayDriver.RemoveAllAsync"/>): a virtual one
     /// that is the primary display gives that to a physical one first (Windows keeps its primary display on the
-    /// desktop), they are taken off the desktop, and the driver's count goes to zero, which it keeps across
-    /// restarts. Taken off the desktop only, they stayed with the driver: still listed in Windows' display settings,
-    /// and a PC switched off with one of them as its primary display started with nothing on its own screen.
+    /// desktop), they are taken off the desktop, the driver's count goes to zero and its device is disabled
+    /// (<see cref="DisableDriver"/>), which Windows keeps across restarts. Taken off the desktop only, they stayed
+    /// with the driver: still listed in Windows' display settings, and a PC switched off with one of them as its primary display started with nothing on its own screen.
     /// Synchronous, so it can run while Windows is shutting down; it does not wait for the driver to reload.
     /// </summary>
     public static void RemoveAll(Action<string> log)
@@ -242,6 +249,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             return;
         }
         log($"[virtual displays] removed ({monitors.Count}): only the physical displays are left, until a profile needs them again");
+        DisableDriver(log);
     }
 
     /// <summary>Whether the driver has monitors, on the desktop or kept aside (left over from a previous run, for example).</summary>
@@ -269,7 +277,89 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             return false;
         }
         log($"[virtual displays] removed ({monitors.Count}) before Windows shuts down");
+        DisableDriver(log, waitMs: 5000);
         return true;
+    }
+
+    /// <summary>
+    /// Marks that DeskBridge disabled the driver's device (so it enables it again, and only then: a device someone
+    /// disabled by hand stays as it is).
+    /// </summary>
+    private static string DisabledMarkPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskBridge", "virtual-display-driver-disabled");
+
+    private static bool IsElevated()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    /// <summary>
+    /// Disables the driver's device, which Windows keeps across restarts: the count alone is not enough, as the
+    /// driver starts with at least one monitor (a count of 0 in its settings is read as 1), so after a restart
+    /// without DeskBridge running, a virtual monitor nobody shows was back on the desktop (the cursor and windows
+    /// could go there, and the sign-in screen when it was the primary display). Needs administrator rights;
+    /// enabled again when a profile needs virtual displays (<see cref="EnableDisabledDriver"/>).
+    /// </summary>
+    public static void DisableDriver(Action<string> log, int waitMs = 15000)
+    {
+        try
+        {
+            if (!IsElevated())
+            {
+                log("[virtual displays] without administrator rights the Virtual Display Driver cannot be disabled: "
+                    + "it may start with one virtual monitor next time, until DeskBridge removes it");
+                return;
+            }
+            if (FindDriverInstance() is not { } instance)
+                return;
+            Directory.CreateDirectory(Path.GetDirectoryName(DisabledMarkPath)!);
+            File.WriteAllText(DisabledMarkPath, instance);
+            RunPnpUtil($"/disable-device \"{instance}\"", waitMs);
+            log($"[virtual displays] the Virtual Display Driver is disabled ({instance}) until a profile needs it: no virtual monitor after a restart");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            log($"[virtual displays] disabling the Virtual Display Driver failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Enables the driver's device again when DeskBridge disabled it (<see cref="DisableDriver"/>). True when it was
+    /// asked to (its pipe takes a moment to appear). Without administrator rights, Windows asks for them.
+    /// </summary>
+    private static bool EnableDisabledDriver(Action<string> log)
+    {
+        try
+        {
+            if (!File.Exists(DisabledMarkPath))
+                return false;
+            string instance = File.ReadAllText(DisabledMarkPath).Trim();
+            if (instance.Length == 0 || instance.Contains('"'))
+                instance = FindDriverInstance() ?? "";
+            if (instance.Length == 0)
+                return false;
+            log($"[virtual displays] enabling the Virtual Display Driver again ({instance})");
+            if (IsElevated())
+                RunPnpUtil($"/enable-device \"{instance}\"");
+            else
+            {
+                using var elevated = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pnputil.exe", $"/enable-device \"{instance}\"")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                });
+                elevated?.WaitForExit(30_000);
+            }
+            File.Delete(DisabledMarkPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            log($"[virtual displays] enabling the Virtual Display Driver failed: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>What can be seen of the driver from here (troubleshooting): pipes, its answer, display devices.</summary>
@@ -461,21 +551,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             return false;
         try
         {
-            string? instance = null, candidate = null;
-            foreach (var line in RunPnpUtil("/enum-devices /class Display").Split('\n'))
-            {
-                // Each device starts with its instance id (e.g. ROOT\DISPLAY\0000); the labels are in Windows' language.
-                int colon = line.IndexOf(':');
-                var value = colon < 0 ? "" : line[(colon + 1)..].Trim();
-                if (value.Contains('\\') && !value.Contains(' '))
-                    candidate = value;
-                else if (value.Contains("Virtual Display Driver", StringComparison.OrdinalIgnoreCase) && candidate is not null)
-                {
-                    instance = candidate;
-                    break;
-                }
-            }
-            if (instance is null)
+            if (FindDriverInstance() is not { } instance)
                 return false;
             _lastRestart = DateTime.UtcNow;
             log($"[virtual displays] the Virtual Display Driver does not answer: restarting its device ({instance})");
@@ -489,7 +565,24 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         }
     }
 
-    private static string RunPnpUtil(string arguments)
+    /// <summary>The driver's device instance id (e.g. ROOT\DISPLAY\0000), enabled or not; null when it is not installed.</summary>
+    private static string? FindDriverInstance()
+    {
+        string? candidate = null;
+        foreach (var line in RunPnpUtil("/enum-devices /class Display").Split('\n'))
+        {
+            // Each device starts with its instance id; the labels are in Windows' language.
+            int colon = line.IndexOf(':');
+            var value = colon < 0 ? "" : line[(colon + 1)..].Trim();
+            if (value.Contains('\\') && !value.Contains(' '))
+                candidate = value;
+            else if (value.Contains("Virtual Display Driver", StringComparison.OrdinalIgnoreCase) && candidate is not null)
+                return candidate;
+        }
+        return null;
+    }
+
+    private static string RunPnpUtil(string arguments, int waitMs = 15000)
     {
         using var pnp = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pnputil.exe", arguments)
         {
@@ -497,9 +590,9 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             UseShellExecute = false,
             CreateNoWindow = true,
         })!;
-        var output = pnp.StandardOutput.ReadToEnd();
-        pnp.WaitForExit(15000);
-        return output;
+        var output = pnp.StandardOutput.ReadToEndAsync();
+        pnp.WaitForExit(waitMs);
+        return output.Wait(1000) ? output.Result : "";
     }
 
     /// <summary>
