@@ -204,8 +204,49 @@ public partial class MainWindow
     public void OnSessionEnding()
     {
         _quitting = true;
+        if (_leftPhysical || _options.SnapshotDir is not null)
+            return;
         AddLog(L.T("Windows is shutting down: only the physical displays are left."));
-        LeaveOnlyPhysicalDisplays(); // first: there may be no time for anything else
+        try
+        {
+            // First, and on its own: there may be no time for anything else (see RemoveAllNow).
+            bool removed = Platform.Windows.VirtualDisplays.MttVirtualDisplays.RemoveAllNow(AddLog);
+            _leftPhysical = removed;
+            if (removed)
+            {
+                _virtualPrimaryPlan = null;
+                RestorePrimary(); // a physical one the profile made primary (on the coordinator)
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AddLog($"[virtual displays] {ex.Message}");
+        }
+        LeaveOnlyPhysicalDisplays();
+    }
+
+    /// <summary>
+    /// At start, before the agent applies anything: virtual displays left by a previous run (Windows switched off
+    /// before DeskBridge could remove them, the process ended) show nothing until a profile needs them again, and
+    /// the cursor and windows could go onto them. A profile puts them back when it is applied.
+    /// </summary>
+    private void RemoveLeftOverVirtualDisplays()
+    {
+        if (_options.SnapshotDir is not null)
+            return;
+        try
+        {
+            if (!Platform.Windows.VirtualDisplays.MttVirtualDisplays.HasMonitors())
+                return;
+            AddLog("[virtual displays] left over from a previous run: removed until a profile needs them");
+            PrimaryOffVirtual();
+            Platform.Windows.VirtualDisplays.MttVirtualDisplays.RemoveAll(AddLog);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AddLog($"[virtual displays] {ex.Message}");
+        }
     }
 
     // ------------------------------------------------------------------ pause screen sharing (coordinator)

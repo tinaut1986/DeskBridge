@@ -225,10 +225,8 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     {
         Placed.Clear();
         PlacedDevices.Clear();
-        if (!IsInstalled())
-            return;
         var monitors = VirtualMonitors();
-        if (monitors.Count == 0)
+        if (monitors.Count == 0 || !IsInstalled())
             return;
         var detailed = WindowsDisplayDetector.DetectDetailed(includeVirtual: true);
         if (detailed.FirstOrDefault(d => d.IsPrimary) is { } primary && monitors.Contains(primary.DeviceName)
@@ -244,6 +242,34 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             return;
         }
         log($"[virtual displays] removed ({monitors.Count}): only the physical displays are left, until a profile needs them again");
+    }
+
+    /// <summary>Whether the driver has monitors, on the desktop or kept aside (left over from a previous run, for example).</summary>
+    public static bool HasMonitors() => VirtualMonitors().Count > 0;
+
+    /// <summary>Whether any of the driver's monitors is part of the desktop.</summary>
+    public static bool HasAttachedMonitors() => VirtualMonitors().Any(IsAttached);
+
+    /// <summary>
+    /// Windows is shutting down: the driver's count goes to zero before anything else, with no display change of
+    /// this process (each one waits for every window to hear of it, which can last until Windows ends the process,
+    /// and that left the virtual monitors for the next start). The driver takes its monitors away as if they were
+    /// unplugged, and Windows puts the saved arrangement of the remaining displays back. True when it was sent.
+    /// </summary>
+    public static bool RemoveAllNow(Action<string> log)
+    {
+        Placed.Clear();
+        PlacedDevices.Clear();
+        var monitors = VirtualMonitors();
+        if (monitors.Count == 0)
+            return false;
+        if (Send("SETDISPLAYCOUNT 0", wantReply: false) is null)
+        {
+            log("[virtual displays] the Virtual Display Driver did not take the new monitor count");
+            return false;
+        }
+        log($"[virtual displays] removed ({monitors.Count}) before Windows shuts down");
+        return true;
     }
 
     /// <summary>What can be seen of the driver from here (troubleshooting): pipes, its answer, display devices.</summary>

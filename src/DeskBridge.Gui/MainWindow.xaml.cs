@@ -83,9 +83,12 @@ public partial class MainWindow : Window
         if (options.SnapshotDir is null)
             _updater.Start();
 
+        WatchPrimaryDisplay();
+
         UpdateAgentStatus();
         if (options.StartAgent)
         {
+            RemoveLeftOverVirtualDisplays();
             RestartAgent();
             _ = Task.Delay(1500).ContinueWith(_ => Dispatcher.InvokeAsync(RestoreAppliedAsync), TaskScheduler.Default);
         }

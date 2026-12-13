@@ -58,6 +58,7 @@ public partial class MainWindow
     /// </summary>
     private void OnPlanApplyingForPrimary(LayoutPlan plan) => Dispatcher.Invoke(() =>
     {
+        _virtualPrimaryPlan = null;
         if (_options.SnapshotDir is not null)
             return;
         if ((plan.VirtualDisplaysOf(_vm.LocalMachine.Trim()).Any() && OriginalPrimary() is not null) || VirtualIsPrimary())
@@ -79,6 +80,7 @@ public partial class MainWindow
     /// </summary>
     private void PrimaryOffVirtual()
     {
+        _virtualPrimaryPlan = null;
         RestorePrimary();
         if (!VirtualIsPrimary())
             return;
@@ -134,21 +136,63 @@ public partial class MainWindow
 
         if (plan.PrimaryDisplayOf(here) is { } asked)
             AddLog($"[displays] primary display: the profile asks for {asked} (display {chosen ?? "not found"}); now {current}, original {original}: {wanted}");
+        // A virtual display is primary only until Windows restarts (see MakePrimary): its saved arrangement keeps a
+        // physical primary display, where the sign-in screen appears before DeskBridge runs.
+        bool isVirtual = WindowsDisplayDetector.DetectDetailed().All(d => d.Config.Id != wanted);
         if (wanted == current)
         {
             if (wanted == original)
                 ForgetOriginalPrimary();
+            _virtualPrimaryPlan = isVirtual ? plan : null;
             return;
         }
         if (wanted != original)
             RememberOriginalPrimary(original);
-        if (WindowsDisplayDetector.MakePrimary(wanted, AddLog) && wanted == original)
+        bool made = WindowsDisplayDetector.MakePrimary(wanted, AddLog, persist: !isVirtual);
+        if (made && wanted == original)
             ForgetOriginalPrimary();
+        _virtualPrimaryPlan = made && isVirtual ? plan : null;
     });
+
+    /// <summary>The applied plan, while it has made a virtual display primary only until Windows restarts.</summary>
+    private LayoutPlan? _virtualPrimaryPlan;
+
+    private System.Windows.Threading.DispatcherTimer? _displayChangeTimer;
+    private DateTime _lastPrimaryReassert;
+
+    /// <summary>
+    /// A virtual display made primary is not in Windows' saved arrangement, so when the displays change (a display
+    /// connected or disconnected, the laptop's lid) Windows may put back the saved primary display, a physical one:
+    /// the profile's choice is made again, once the changes have settled.
+    /// </summary>
+    private void WatchPrimaryDisplay()
+    {
+        if (_options.SnapshotDir is not null)
+            return;
+        _displayChangeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _displayChangeTimer.Tick += (_, _) =>
+        {
+            _displayChangeTimer.Stop();
+            if (_virtualPrimaryPlan is not { } plan || VirtualIsPrimary() || DateTime.UtcNow - _lastPrimaryReassert < TimeSpan.FromSeconds(10)
+                || !Platform.Windows.VirtualDisplays.MttVirtualDisplays.HasAttachedMonitors())
+                return;
+            _lastPrimaryReassert = DateTime.UtcNow;
+            AddLog("[displays] the displays changed and Windows gave the primary display back to a physical one: the profile's choice is made again");
+            OnPlanAppliedForPrimary(plan);
+        };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            if (_virtualPrimaryPlan is null)
+                return;
+            _displayChangeTimer.Stop();
+            _displayChangeTimer.Start();
+        });
+    }
 
     /// <summary>DeskBridge stops showing other machines here (closing, the tray's stop): the original primary display comes back.</summary>
     private void RestorePrimary()
     {
+        _virtualPrimaryPlan = null;
         if (OriginalPrimary() is not { } original)
             return;
         if (WindowsDisplayDetector.MakePrimary(original, AddLog))
