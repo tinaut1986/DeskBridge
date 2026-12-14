@@ -213,7 +213,8 @@ public sealed class VideoWindow : IDisposable
         var title = new System.Text.StringBuilder(256);
         GetWindowTextW(hwnd, title, title.Capacity);
         string text = title.Length > 60 ? title.ToString(0, 60) + "..." : title.ToString();
-        return $"{program} \"{text}\"";
+        uint band = BandOf(hwnd);
+        return band > 1 ? $"{program} \"{text}\" (z-band {band})" : $"{program} \"{text}\"";
     }
 
     /// <summary>The windows of this PC on top of the video windows (they can be seen and used there).</summary>
@@ -228,11 +229,17 @@ public sealed class VideoWindow : IDisposable
         var result = new List<(nint, Rect)>();
         if (Windows.IsEmpty)
             return result;
+        // Windows of a higher z-band (notifications, the Start menu, the volume and brightness pop-ups) are drawn
+        // over every ordinary window, topmost ones included, wherever they sit in the window list: after the video
+        // window, only those count.
+        uint? videoBand = null;
         for (nint hwnd = GetTopWindow(0); hwnd != 0; hwnd = GetWindow(hwnd, 2 /* GW_HWNDNEXT */))
         {
-            if (stopAt is { } stop ? hwnd == stop : Windows.ContainsKey(hwnd))
-                break; // below it nothing is visible over it
+            if (videoBand is null && (stopAt is { } stop ? hwnd == stop : Windows.ContainsKey(hwnd)))
+                videoBand = BandOf(hwnd);
             if (Windows.ContainsKey(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+                continue;
+            if (videoBand is { } below && BandOf(hwnd) <= below)
                 continue;
             long ex = GetWindowLongPtrW(hwnd, -20 /* GWL_EXSTYLE */);
             if ((ex & 0x20 /* WS_EX_TRANSPARENT */) != 0)
@@ -298,8 +305,56 @@ public sealed class VideoWindow : IDisposable
                    + $"monitor {v._monitor}, swap chain {v._width}x{v._height}, picture {v._converter?.InputWidth}x{v._converter?.InputHeight} "
                    + $"drawn at {v._converter?.DestRect}";
         }).Append("covered by windows of this PC: "
-                  + string.Join("; ", DescribeWindowsAbove())));
+                  + string.Join("; ", DescribeWindowsAbove()))
+          .Append("not counted: " + string.Join("; ", DescribeWindowsNotCounted())));
 
+    /// <summary>
+    /// Visible windows over a video window's area that <see cref="Above"/> leaves out, in window-list order, with the
+    /// reason (troubleshooting: something seen over the picture that the cursor cannot reach).
+    /// </summary>
+    private static List<string> DescribeWindowsNotCounted()
+    {
+        var counted = HandlesAbove();
+        var videos = Windows.Keys.Select(h => GetWindowRect(h, out var r) ? r : default).Where(r => r.Right > r.Left).ToList();
+        var result = new List<string>();
+        bool belowVideo = false;
+        int position = 0;
+        for (nint hwnd = GetTopWindow(0); hwnd != 0; hwnd = GetWindow(hwnd, 2 /* GW_HWNDNEXT */))
+        {
+            position++;
+            if (Windows.ContainsKey(hwnd))
+            {
+                belowVideo = true;
+                continue;
+            }
+            if (counted.Contains(hwnd) || !IsWindowVisible(hwnd) || !GetWindowRect(hwnd, out var b)
+                || !videos.Any(v => Math.Max(b.Left, v.Left) < Math.Min(b.Right, v.Right) && Math.Max(b.Top, v.Top) < Math.Min(b.Bottom, v.Bottom)))
+                continue;
+            long ex = GetWindowLongPtrW(hwnd, -20 /* GWL_EXSTYLE */);
+            bool cloaked = DwmGetWindowAttribute(hwnd, 14 /* DWMWA_CLOAKED */, out int c, 4) == 0 && c != 0;
+            string why = cloaked ? "cloaked" : IsIconic(hwnd) ? "minimized" : (ex & 0x20) != 0 ? "click-through" : belowVideo ? "under the video" : "?";
+            if (why is "cloaked" or "minimized" || (why == "under the video" && result.Count >= 12))
+                continue;
+            result.Add($"#{position} ({b.Left},{b.Top} {b.Right - b.Left}x{b.Bottom - b.Top}) {Describe(hwnd)} ex 0x{ex:X}: {why}");
+        }
+        return result;
+    }
+
+    /// <summary>The window's z-band (1: ordinary windows, topmost ones included; higher: drawn over them); 1 when unknown.</summary>
+    private static uint BandOf(nint hwnd)
+    {
+        try
+        {
+            return GetWindowBand(hwnd, out uint band) && band != 0 ? band : 1;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return 1;
+        }
+    }
+
+    // Not documented, but in user32 since Windows 8.
+    [DllImport("user32.dll")] private static extern bool GetWindowBand(nint hwnd, out uint band);
     [DllImport("user32.dll")] private static extern nint GetTopWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint cmd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
