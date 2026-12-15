@@ -58,8 +58,6 @@ public partial class MainWindow
     /// </summary>
     private void OnPlanApplyingForPrimary(LayoutPlan plan) => Dispatcher.Invoke(() =>
     {
-        _primaryWatchPlan = null;
-        _primaryReasserts = 0;
         if (_options.SnapshotDir is not null)
             return;
         if ((plan.VirtualDisplaysOf(_vm.LocalMachine.Trim()).Any() && OriginalPrimary() is not null) || VirtualIsPrimary())
@@ -81,7 +79,6 @@ public partial class MainWindow
     /// </summary>
     private void PrimaryOffVirtual()
     {
-        _primaryWatchPlan = null;
         RestorePrimary();
         if (!VirtualIsPrimary())
             return;
@@ -100,41 +97,10 @@ public partial class MainWindow
     {
         if (_options.SnapshotDir is not null)
             return;
-        if (DecidePrimary(plan, log: true) is not var (wanted, current, original))
-            return;
-        // A virtual display is primary only until Windows restarts (see MakePrimary): its saved arrangement keeps a
-        // physical primary display, where the sign-in screen appears before DeskBridge runs. So Windows does not
-        // make it primary by itself when it appears or when the displays change: the choice is watched while the
-        // profile has virtual displays here (they may appear only after this, see WatchPrimaryDisplay).
-        _primaryWatchPlan = plan.VirtualDisplaysOf(_vm.LocalMachine.Trim()).Any() ? plan : null;
-        bool isVirtual = WindowsDisplayDetector.DetectDetailed().All(d => d.Config.Id != wanted);
-        if (wanted == current)
-        {
-            if (wanted == original)
-                ForgetOriginalPrimary();
-        }
-        else
-        {
-            if (wanted != original)
-                RememberOriginalPrimary(original);
-            bool made = WindowsDisplayDetector.MakePrimary(wanted, AddLog, persist: !isVirtual);
-            if (made && wanted == original)
-                ForgetOriginalPrimary();
-        }
-        if (_primaryWatchPlan is not null)
-            CheckPrimarySoon();
-    });
-
-    /// <summary>
-    /// The primary display the plan wants here now, with the current and the original one; null when no display is
-    /// found. <paramref name="log"/>: says so when the profile names one.
-    /// </summary>
-    private (string Wanted, string? Current, string Original)? DecidePrimary(LayoutPlan plan, bool log)
-    {
         string here = _vm.LocalMachine.Trim();
         var displays = WindowsDisplayDetector.DetectDetailed(includeVirtual: true);
         if (displays.Count == 0)
-            return null;
+            return;
         string? current = displays.FirstOrDefault(d => d.IsPrimary)?.Config.Id;
         string original = OriginalPrimary() ?? current ?? displays[0].Config.Id;
 
@@ -166,80 +132,23 @@ public partial class MainWindow
             wanted = PrimaryChoice.Decide(rects, original, covered, null);
         }
 
-        if (log && plan.PrimaryDisplayOf(here) is { } asked)
+        if (plan.PrimaryDisplayOf(here) is { } asked)
             AddLog($"[displays] primary display: the profile asks for {asked} (display {chosen ?? "not found"}); now {current}, original {original}: {wanted}");
-        return (wanted, current, original);
-    }
-
-    /// <summary>The applied plan, while it has virtual displays here: its primary display is watched.</summary>
-    private LayoutPlan? _primaryWatchPlan;
-
-    private System.Windows.Threading.DispatcherTimer? _displayChangeTimer;
-    private DateTime _lastPrimaryReassert;
-    private int _primaryReasserts;
-
-    /// <summary>The primary display is checked again once the displays have settled (3 s from now).</summary>
-    private void CheckPrimarySoon(TimeSpan? after = null)
-    {
-        if (_displayChangeTimer is null)
-            return;
-        _displayChangeTimer.Stop();
-        _displayChangeTimer.Interval = after ?? TimeSpan.FromSeconds(3);
-        _displayChangeTimer.Start();
-    }
-
-    /// <summary>
-    /// A virtual display made primary is not in Windows' saved arrangement, so Windows does not make it primary when
-    /// it appears (it may appear after the profile is applied: the driver enabled again, a second pass of the
-    /// profile), and when the displays change (a display connected or disconnected, the laptop's lid) it may put back
-    /// the saved primary display, a physical one. While the profile has virtual displays here, the primary display
-    /// is checked once the changes have settled, and the profile's choice made again when it is not the primary one.
-    /// At most once every 10 s (a later check waits for it, it is not dropped) and 5 times in a row without a change
-    /// that holds until a profile is applied again, so a display Windows keeps refusing does not start a loop.
-    /// </summary>
-    private void WatchPrimaryDisplay()
-    {
-        if (_options.SnapshotDir is not null)
-            return;
-        _displayChangeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _displayChangeTimer.Tick += (_, _) =>
+        if (wanted == current)
         {
-            _displayChangeTimer.Stop();
-            if (_primaryWatchPlan is not { } plan || DecidePrimary(plan, log: false) is not var (wanted, current, _))
-                return;
-            if (wanted == current)
-            {
-                _primaryReasserts = 0;
-                return;
-            }
-            var wait = TimeSpan.FromSeconds(10) - (DateTime.UtcNow - _lastPrimaryReassert);
-            if (wait > TimeSpan.Zero)
-            {
-                CheckPrimarySoon(wait);
-                return;
-            }
-            if (++_primaryReasserts > 5)
-            {
-                if (_primaryReasserts == 6)
-                    AddLog($"[displays] display {wanted} does not stay the primary display: left as it is until a profile is applied again");
-                return;
-            }
-            _lastPrimaryReassert = DateTime.UtcNow;
-            AddLog($"[displays] the displays changed and display {current} is the primary one, not {wanted}: the profile's choice is made again");
-            OnPlanAppliedForPrimary(plan);
-        };
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (_primaryWatchPlan is null)
-                return;
-            CheckPrimarySoon();
-        });
-    }
+            if (wanted == original)
+                ForgetOriginalPrimary();
+            return;
+        }
+        if (wanted != original)
+            RememberOriginalPrimary(original);
+        if (WindowsDisplayDetector.MakePrimary(wanted, AddLog) && wanted == original)
+            ForgetOriginalPrimary();
+    });
 
     /// <summary>DeskBridge stops showing other machines here (closing, the tray's stop): the original primary display comes back.</summary>
     private void RestorePrimary()
     {
-        _primaryWatchPlan = null;
         if (OriginalPrimary() is not { } original)
             return;
         if (WindowsDisplayDetector.MakePrimary(original, AddLog))

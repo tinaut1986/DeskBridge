@@ -83,8 +83,6 @@ public partial class MainWindow : Window
         if (options.SnapshotDir is null)
             _updater.Start();
 
-        WatchPrimaryDisplay();
-
         UpdateAgentStatus();
         if (options.StartAgent)
         {

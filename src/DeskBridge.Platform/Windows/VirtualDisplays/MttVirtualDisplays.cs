@@ -170,7 +170,33 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             await Task.Delay(1000, ct);
         }
 
-        for (int i = 0; i < displays.Count; i++)
+        // A driver just enabled again (or reloaded) may not list its sizes yet: a mode it refuses is asked again a
+        // few times, a second apart, before giving up (then the profile shows the main display instead).
+        List<int> refused = [], refusedBefore = [];
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(1000, ct);
+                var again = VirtualMonitors(); // their names may change as the driver settles
+                if (again.Count >= displays.Count)
+                    devices = again;
+            }
+            refused.Clear();
+            foreach (int i in attempt == 0 ? Enumerable.Range(0, displays.Count) : refusedBefore)
+                if (SetMode(i, last: attempt == 4) != 0)
+                    refused.Add(i);
+            ChangeDisplaySettingsExW(null, 0, 0, 0, 0); // apply everything at once
+            if (refused.Count == 0)
+            {
+                if (attempt > 0)
+                    log($"[virtual displays] the virtual monitors took their modes at attempt {attempt + 1}");
+                break;
+            }
+            refusedBefore = [.. refused];
+        }
+
+        int SetMode(int i, bool last)
         {
             var spec = displays[i];
             var mode = new DevMode
@@ -190,10 +216,10 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                 mode.Fields &= ~DmDisplayFrequency;
                 result = ChangeDisplaySettingsExW(devices[i], ref mode, 0, CdsUpdateRegistry | CdsNoReset, 0);
             }
-            if (result != 0 && ClosestMode(devices[i], spec.Width, spec.Height) is { } closest)
+            if (result != 0 && last && ClosestMode(devices[i], spec.Width, spec.Height) is { } closest)
             {
-                // Still not a size it has: the nearest one it has, so it is a display of its own (extended), not
-                // a copy of the main one.
+                // Still not a size it has, after the last wait: the nearest one it has, so it is a display of its own
+                // (extended), not a copy of the main one.
                 mode.PelsWidth = closest.Width;
                 mode.PelsHeight = closest.Height;
                 result = ChangeDisplaySettingsExW(devices[i], ref mode, 0, CdsUpdateRegistry | CdsNoReset, 0);
@@ -201,9 +227,10 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                     log($"[virtual displays] {devices[i]}: {spec.Width}x{spec.Height} is not one of its sizes; {closest.Width}x{closest.Height} instead");
             }
             if (result != 0)
-                log($"[virtual displays] {devices[i]}: mode {spec.Width}x{spec.Height}@{spec.RefreshHz} refused ({result})");
+                log(last ? $"[virtual displays] {devices[i]}: mode {spec.Width}x{spec.Height}@{spec.RefreshHz} refused ({result})"
+                         : $"[virtual displays] {devices[i]}: mode {spec.Width}x{spec.Height}@{spec.RefreshHz} refused ({result}), trying again");
+            return result;
         }
-        ChangeDisplaySettingsExW(null, 0, 0, 0, 0); // apply everything at once
         await DetachLeftOversAsync(displays.Count, ct);
 
         for (int i = 0; i < displays.Count; i++)

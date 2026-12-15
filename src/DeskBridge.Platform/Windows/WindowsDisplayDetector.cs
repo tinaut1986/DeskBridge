@@ -60,12 +60,7 @@ public sealed class WindowsDisplayDetector : IDisplayDetector
     /// every display moves by the same amount so that one is at (0,0), the arrangement between them unchanged.
     /// Returns whether it is the primary display now.
     /// </summary>
-    /// <param name="persist">
-    /// Whether Windows keeps it for the next start. False for a virtual display: kept, a PC switched off (or one
-    /// whose virtual displays could not be removed in time) started with its sign-in screen on a display nobody
-    /// shows. Not kept, Windows starts with the arrangement it had saved, whose primary display is a physical one.
-    /// </param>
-    public static bool MakePrimary(string id, Action<string> log, bool persist = true)
+    public static bool MakePrimary(string id, Action<string> log)
     {
         var displays = DetectDetailed(includeVirtual: true);
         if (displays.FirstOrDefault(d => d.Config.Id == id) is not { } target)
@@ -79,7 +74,7 @@ public sealed class WindowsDisplayDetector : IDisplayDetector
 
         // Windows' display configuration (what Settings > Display uses): the primary display is the one at (0,0).
         // The older per-display API below is refused by some drivers (DISP_CHANGE_FAILED).
-        if (ShiftWithDisplayConfig(target.Config.X, target.Config.Y, dx, dy, persist, log))
+        if (ShiftWithDisplayConfig(target.Config.X, target.Config.Y, dx, dy, log))
         {
             bool done = DetectDetailed(includeVirtual: true).Any(d => d.Config.Id == id && d.IsPrimary);
             if (done)
@@ -89,9 +84,6 @@ public sealed class WindowsDisplayDetector : IDisplayDetector
             }
         }
 
-        // The older API cannot apply several displays at once without saving them.
-        if (!persist)
-            log($"[displays] display {id} is made primary the older way, which Windows keeps for the next start");
         foreach (var display in displays)
         {
             var mode = new DevMode { dmSize = (ushort)Marshal.SizeOf<DevMode>() };
@@ -119,7 +111,7 @@ public sealed class WindowsDisplayDetector : IDisplayDetector
     /// Moves every active display by (dx, dy) with QueryDisplayConfig / SetDisplayConfig, so the one whose top-left
     /// corner is at (x, y) ends up at (0,0). False when it could not be done (the caller tries the older API).
     /// </summary>
-    private static bool ShiftWithDisplayConfig(int x, int y, int dx, int dy, bool persist, Action<string> log)
+    private static bool ShiftWithDisplayConfig(int x, int y, int dx, int dy, Action<string> log)
     {
         const uint QdcOnlyActivePaths = 0x2;
         const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcSaveToDatabase = 0x200, SdcAllowChanges = 0x400;
@@ -167,7 +159,7 @@ public sealed class WindowsDisplayDetector : IDisplayDetector
                 Marshal.WriteInt32(mode, PositionY, Marshal.ReadInt32(mode, PositionY) + dy);
             }
             result = NativeMethods.SetDisplayConfig(pathCount, paths, modeCount, modes,
-                SdcApply | SdcUseSuppliedDisplayConfig | SdcAllowChanges | (persist ? SdcSaveToDatabase : 0));
+                SdcApply | SdcUseSuppliedDisplayConfig | SdcSaveToDatabase | SdcAllowChanges);
             if (result != 0)
                 log($"[displays] moving the displays refused ({result}); trying the older way");
             return result == 0;
