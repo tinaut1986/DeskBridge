@@ -214,7 +214,6 @@ public partial class MainWindow
             _leftPhysical = removed;
             if (removed)
             {
-                _primaryWatchPlan = null;
                 RestorePrimary(); // a physical one the profile made primary (on the coordinator)
                 return;
             }
