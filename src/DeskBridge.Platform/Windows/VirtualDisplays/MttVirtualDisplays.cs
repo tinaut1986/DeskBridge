@@ -81,6 +81,8 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                 await Task.Delay(500, ct);
             log(installed ? "[virtual displays] the Virtual Display Driver is enabled again"
                           : "[virtual displays] the Virtual Display Driver did not answer after enabling it");
+            if (installed)
+                TryDelete(DisabledMarkPath);
         }
         if (!installed && displays.Count > 0 && await Task.Run(RestartStoppedDriver, ct))
         {
@@ -93,7 +95,12 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         {
             if (displays.Count > 0)
             {
-                log($"[virtual displays] the Virtual Display Driver is not installed: {displays.Count} planned virtual display(s) "
+                var device = await Task.Run(SafeFindDevice, ct);
+                string why = device is null ? "is not installed"
+                    : !device.Present ? $"is installed but Windows did not start its device ({device}); "
+                        + "if it stays so, remove that device (pnputil /remove-device) and install the driver again"
+                    : $"does not answer ({device})";
+                log($"[virtual displays] the Virtual Display Driver {why}: {displays.Count} planned virtual display(s) "
                     + "will show this PC's main display instead");
                 foreach (var d in displays)
                     Placed[d.Key] = (0, 0);
@@ -351,27 +358,49 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         }
     }
 
+    /// <summary>The argument that makes DeskBridge.exe run <see cref="ReviveDevice"/> and exit (started elevated).</summary>
+    public const string ReviveArgument = "--revive-virtual-display-driver";
+
     /// <summary>
-    /// Enables the driver's device again when DeskBridge disabled it (<see cref="DisableDriver"/>). True when it was
-    /// asked to (its pipe takes a moment to appear). Without administrator rights, Windows asks for them.
+    /// Brings the driver's device back (<see cref="VirtualDisplayDevice.Revive"/>), in this process: what the copy
+    /// started with <see cref="ReviveArgument"/> runs. Needs administrator rights.
+    /// </summary>
+    public static void ReviveDevice(Action<string> log)
+    {
+        try
+        {
+            log("[virtual displays] " + (VirtualDisplayDevice.Revive() ?? "the Virtual Display Driver's device needed nothing"));
+        }
+        catch (Exception ex)
+        {
+            log($"[virtual displays] bringing the Virtual Display Driver's device back failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Enables the driver's device again when DeskBridge disabled it (<see cref="DisableDriver"/>), or when Windows
+    /// did not start it with the disabled flag left by that: after a restart the device was not even present
+    /// ("Disconnected"), which pnputil cannot enable, and the profile showed the main display until the driver was
+    /// installed again. A device someone disabled by hand (present, no mark) stays as it is. True when it was
+    /// asked to (its pipe takes a moment to appear); the mark goes only once the driver answers. Without
+    /// administrator rights, Windows asks for them.
     /// </summary>
     private static bool EnableDisabledDriver(Action<string> log)
     {
         try
         {
-            if (!File.Exists(DisabledMarkPath))
-                return false;
-            string instance = File.ReadAllText(DisabledMarkPath).Trim();
-            if (instance.Length == 0 || instance.Contains('"'))
-                instance = FindDriverInstance() ?? "";
-            if (instance.Length == 0)
-                return false;
-            log($"[virtual displays] enabling the Virtual Display Driver again ({instance})");
+            var device = SafeFindDevice();
+            bool marked = File.Exists(DisabledMarkPath);
+            if (device is null || (device.Present && !device.DisabledFlag && device.Problem != 22))
+                return false; // not installed, or running (one that does not answer is restarted instead)
+            if (!marked && device.Present)
+                return false; // disabled by hand
+            log($"[virtual displays] bringing the Virtual Display Driver's device back ({device})");
             if (IsElevated())
-                RunPnpUtil($"/enable-device \"{instance}\"");
-            else
+                ReviveDevice(log);
+            else if (Path.GetFileName(Environment.ProcessPath)?.Equals("DeskBridge.exe", StringComparison.OrdinalIgnoreCase) == true)
             {
-                using var elevated = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("pnputil.exe", $"/enable-device \"{instance}\"")
+                using var elevated = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, ReviveArgument)
                 {
                     UseShellExecute = true,
                     Verb = "runas",
@@ -379,13 +408,37 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                 });
                 elevated?.WaitForExit(30_000);
             }
-            File.Delete(DisabledMarkPath);
+            else
+                return false;
             return true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            log($"[virtual displays] enabling the Virtual Display Driver failed: {ex.Message}");
+            log($"[virtual displays] bringing the Virtual Display Driver's device back failed: {ex.Message}");
             return false;
+        }
+    }
+
+    private static VirtualDisplayDevice.State? SafeFindDevice()
+    {
+        try
+        {
+            return VirtualDisplayDevice.Find();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
         }
     }
 
@@ -460,6 +513,15 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         {
             lines.Add("pnputil: " + ex.Message);
         }
+        try
+        {
+            lines.Add("device: " + (VirtualDisplayDevice.Find()?.ToString() ?? "none"));
+        }
+        catch (Exception ex)
+        {
+            lines.Add("device: " + ex.Message);
+        }
+        lines.Add($"disabled by DeskBridge (mark): {(File.Exists(DisabledMarkPath) ? File.ReadAllText(DisabledMarkPath).Trim() : "no")}");
         using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\MikeTheTech\VirtualDisplayDriver"))
             lines.Add("registry HKLM\\SOFTWARE\\MikeTheTech\\VirtualDisplayDriver: " + (key is null ? "missing" : string.Join(", ", key.GetValueNames().Select(v => $"{v}={key.GetValue(v)}"))));
         foreach (var path in new[] { @"C:\VirtualDisplayDriver\vdd_settings.xml", @"C:\Program Files\Virtual Display Driver" })

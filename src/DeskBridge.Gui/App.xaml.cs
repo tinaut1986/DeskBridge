@@ -106,6 +106,12 @@ public partial class App : Application
             Secure.SecureHelper.Run();
             return true;
         }
+        // Started elevated by a copy without administrator rights, to bring the virtual display driver's device back.
+        if (args.Contains(Platform.Windows.VirtualDisplays.MttVirtualDisplays.ReviveArgument))
+        {
+            Platform.Windows.VirtualDisplays.MttVirtualDisplays.ReviveDevice(FileLog.Write);
+            return true;
+        }
         if (args.Contains("--install-service"))
         {
             Secure.SecureService.Install(Environment.ProcessPath!, FileLog.Write);
