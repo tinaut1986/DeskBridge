@@ -196,16 +196,19 @@
             </DockPanel>
         </Border>
 
-        <!-- Virtual Display Driver missing (shown when the applied profile needs it here) -->
+        <!-- Virtual Display Driver missing, or installed but not answering (shown when the applied profile needs it here) -->
         <Border x:Name="DriverBanner" DockPanel.Dock="Top" Visibility="Collapsed" Padding="16,10"
                 Background="{DynamicResource BetaChipBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="0,0,0,1">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="{l:T 'Install'}" Style="{StaticResource Primary}" Click="InstallDriver_Click" />
+                    <Button x:Name="DriverInstallButton" Content="{l:T 'Install'}" Style="{StaticResource Primary}" Click="InstallDriver_Click" />
+                    <Button x:Name="DriverRestartButton" Content="{l:T 'Restart the driver'}" Style="{StaticResource Primary}" Click="RestartDriver_Click" Visibility="Collapsed" />
                     <Button Content="{l:T 'More information'}" Click="DriverInfo_Click" />
                     <Button Content="{l:T 'Later'}" Click="DriverLater_Click" Margin="0" />
                 </StackPanel>
-                <TextBlock TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource NormalText}"
+                <TextBlock x:Name="DriverStuckText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource NormalText}" Visibility="Collapsed"
+                           Text="{l:T 'The applied profile shows displays of this PC on another machine. The Virtual Display Driver that creates them is installed, but it does not answer. Restart it here (Windows may ask for administrator rights); if it still does not answer, restart this PC. Until then, its main display is shown instead.'}" />
+                <TextBlock x:Name="DriverMissingText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource NormalText}"
                            Text="{l:T 'The applied profile shows displays of this PC on another machine. To create them, this PC needs the Virtual Display Driver (free and open source, MIT, signed). Install opens its control app (VDD Control, downloaded with winget if needed): press Install Driver there. Until then, its main display is shown instead.'}" />
             </DockPanel>
         </Border>

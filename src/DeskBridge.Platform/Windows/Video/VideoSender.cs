@@ -226,6 +226,10 @@ public sealed class VideoSender : IAsyncDisposable
                     }
                     _stop.Token.WaitHandle.WaitOne(1000);
                 }
+                catch (Exception)
+                {
+                    return; // failed because it is being stopped (its connection is closed already, for example)
+                }
         }
         }
     }
@@ -489,7 +493,7 @@ public sealed class VideoSender : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
         _stop.Cancel();
-        _captureThread.Join(2000);
+        bool ended = _captureThread.Join(2000);
         try
         {
             await Completion.WaitAsync(TimeSpan.FromSeconds(2));
@@ -498,7 +502,12 @@ public sealed class VideoSender : IAsyncDisposable
         {
         }
         await _channel.DisposeAsync();
-        _queue.Dispose();
-        _stop.Dispose();
+        // On a PC that is not responding the capture can take longer than that to stop. What it still uses is then
+        // left to the garbage collector: disposed here, its thread failed on it and that ended the whole program.
+        if (ended && Completion.IsCompleted)
+        {
+            _queue.Dispose();
+            _stop.Dispose();
+        }
     }
 }

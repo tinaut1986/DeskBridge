@@ -112,6 +112,11 @@ public partial class App : Application
             Platform.Windows.VirtualDisplays.MttVirtualDisplays.ReviveDevice(FileLog.Write);
             return true;
         }
+        if (args.Contains(Platform.Windows.VirtualDisplays.MttVirtualDisplays.RestartArgument))
+        {
+            Platform.Windows.VirtualDisplays.MttVirtualDisplays.RestartDevices(FileLog.Write);
+            return true;
+        }
         if (args.Contains("--install-service"))
         {
             Secure.SecureService.Install(Environment.ProcessPath!, FileLog.Write);

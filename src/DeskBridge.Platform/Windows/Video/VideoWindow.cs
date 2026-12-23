@@ -720,10 +720,10 @@ public sealed class VideoWindow : IDisposable
     {
         if (_hwnd != 0)
             PostMessageW(_hwnd, WmClose, 0, 0);
-        _thread.Join(2000);
+        bool ended = _thread.Join(2000);
         _closing = true;
         _repaintWanted.Set();
-        _pointerThread?.Join(1000);
+        ended &= _pointerThread?.Join(1000) ?? true;
         lock (_drawLock)
         {
             _converter?.Dispose();
@@ -736,8 +736,12 @@ public sealed class VideoWindow : IDisposable
                 CloseHandle(_frameWait);
             _frameWait = 0;
         }
-        _ready.Dispose();
-        _repaintWanted.Dispose();
+        // A thread still running (a PC that is not responding) would fail on them, and end the program.
+        if (ended)
+        {
+            _ready.Dispose();
+            _repaintWanted.Dispose();
+        }
     }
 
     // Win32.
