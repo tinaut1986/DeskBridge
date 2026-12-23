@@ -72,7 +72,11 @@ A sidebar with these pages:
     coordinator plays it, with a volume per computer;
   - **microphone**: the coordinator lends its microphone; the other computer gets it through **VB-CABLE** (to be
     installed), and "CABLE Output" is its default microphone while it is in use;
-  - clipboard (text and images) and files (drop them on the window, or *Send files to*).
+  - clipboard (text and images) and files (drop them on the window, or *Send files to*);
+  - **files by copy and paste**: Ctrl+C on files or folders in Explorer on one computer, Ctrl+V in a folder of the
+    other. Nothing is transferred until they are pasted, with Explorer's own progress and cancel. The first computer
+    has to send its clipboard; the other one, receive it and accept files. Always a copy, also after Ctrl+X; up to
+    10,000 files at a time. Both computers need a version with this feature (Android does not have it).
 - **Connection and security**: the computer's name, the shared key (hidden), port, *Connect to*, and whether the
   coordinator may install new builds here (remote maintenance).
 - **Updates**: installed version, channel, and check now.

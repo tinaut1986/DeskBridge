@@ -559,7 +559,10 @@
                         <TextBlock Style="{StaticResource Section}" Text="{l:T 'Files'}" />
                         <Border Style="{StaticResource Row}">
                             <CheckBox x:Name="AcceptFilesBox" Style="{StaticResource Switch}" Click="Sharing_Click">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="{l:T 'Accept files sent from the other machines'}" />
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource RowTitle}" Text="{l:T 'Accept files sent from the other machines'}" />
+                                    <TextBlock Style="{StaticResource Hint}" Text="{l:T 'Files can also be copied in Explorer on one machine and pasted in a folder of another: the first one must send its clipboard, and the other one receive it and accept files.'}" />
+                                </StackPanel>
                             </CheckBox>
                         </Border>
                         <Border Style="{StaticResource Row}">

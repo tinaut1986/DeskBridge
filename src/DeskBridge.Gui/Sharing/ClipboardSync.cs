@@ -12,9 +12,10 @@ using DeskBridge.Core.Localization;
 namespace DeskBridge.Gui.Sharing;
 
 /// <summary>
-/// Shares the clipboard (text and images) with the other machines: listens for Windows clipboard
+/// Shares the clipboard (text, images and files) with the other machines: listens for Windows clipboard
 /// changes (WM_CLIPBOARDUPDATE) and hands what was copied to <c>send</c>; puts what other machines
 /// copied into this clipboard. What arrives is never sent back (no ping-pong between machines).
+/// Of files, only where they are is handed over (<see cref="FilesCopied"/>): their contents travel when pasted.
 /// </summary>
 public sealed class ClipboardSync : IDisposable
 {
@@ -46,6 +47,12 @@ public sealed class ClipboardSync : IDisposable
         };
     }
 
+    /// <summary>Files or folders were copied here (full paths).</summary>
+    public event Action<IReadOnlyList<string>>? FilesCopied;
+
+    /// <summary>Something else was copied here (whether it is shared or not): files copied before are no longer on the clipboard.</summary>
+    public event Action? OtherCopied;
+
     /// <summary>Whether what is copied here is sent to the other machines.</summary>
     public bool SendEnabled { get; set; }
 
@@ -61,14 +68,31 @@ public sealed class ClipboardSync : IDisposable
 
     private void OnClipboardChanged()
     {
-        var message = Read();
-        if (message is null)
+        var (message, files) = Read();
+        if (files is not null)
+        {
+            _lastHash = null; // the others no longer have the last text: copied again, it is sent again
+            FilesCopied?.Invoke(files);
             return;
+        }
+        if (message is null)
+        {
+            OtherCopied?.Invoke();
+            return;
+        }
         var hash = Hash(message);
         if (hash == _lastHash)
             return; // what another machine just sent us, or no real change
         _lastHash = hash;
+        OtherCopied?.Invoke();
         _ = _send(message);
+    }
+
+    /// <summary>Files of another machine are about to be put on this clipboard: that must not travel back. UI thread.</summary>
+    public void ExpectOwnChange()
+    {
+        _lastHash = null;
+        _ignoreUntil = DateTime.UtcNow.AddSeconds(2);
     }
 
     /// <summary>Puts a clipboard received from another machine here. Runs on the UI thread.</summary>
@@ -92,7 +116,7 @@ public sealed class ClipboardSync : IDisposable
         });
     }
 
-    private ClipboardMessage? Read() => Retry<ClipboardMessage?>(() =>
+    private (ClipboardMessage? Message, IReadOnlyList<string>? Files) Read() => Retry<(ClipboardMessage?, IReadOnlyList<string>?)>(() =>
     {
         if (Clipboard.ContainsText())
         {
@@ -100,9 +124,9 @@ public sealed class ClipboardSync : IDisposable
             if (text.Length > MaxTextChars)
             {
                 _log(L.T("Clipboard not shared: the text is too long."));
-                return null;
+                return default;
             }
-            return new ClipboardMessage(text, null);
+            return (new ClipboardMessage(text, null), null);
         }
         if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } image)
         {
@@ -113,11 +137,14 @@ public sealed class ClipboardSync : IDisposable
             if (stream.Length > MaxImageBytes)
             {
                 _log(L.T("Clipboard not shared: the image is too large."));
-                return null;
+                return default;
             }
-            return new ClipboardMessage(null, Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length));
+            return (new ClipboardMessage(null, Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length)), null);
         }
-        return null; // files and other formats are not shared through the clipboard
+        // Files of this PC only: those another machine offers here have no path, and are not offered again.
+        if (Clipboard.ContainsFileDropList())
+            return (null, Clipboard.GetFileDropList().Cast<string>().ToList());
+        return default; // other formats are not shared through the clipboard
     });
 
     /// <summary>The clipboard is often briefly locked by the app that just wrote it.</summary>

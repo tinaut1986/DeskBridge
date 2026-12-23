@@ -32,15 +32,36 @@ public static class Peers
     }
 
     /// <summary>Sends what was copied here to every other machine, in parallel; each one decides whether to take it.</summary>
-    public static async Task<IReadOnlyList<MachineResult>> SendClipboardAsync(
-        DeskBridgeConfig config, LocalSettings local, ClipboardMessage clipboard, PeerDirectory? directory = null, CancellationToken ct = default)
+    public static Task<IReadOnlyList<MachineResult>> SendClipboardAsync(
+        DeskBridgeConfig config, LocalSettings local, ClipboardMessage clipboard, PeerDirectory? directory = null, CancellationToken ct = default) =>
+        SendToAllAsync(config, local, clipboard, directory, ct);
+
+    /// <summary>
+    /// Tells every other machine which files were copied here (see <see cref="Transfer.ClipboardFilesSource"/>). One
+    /// whose version does not know about copied files is <see cref="MachineResult.Ok"/> false, with
+    /// <see cref="TooOldForClipboardFiles"/> as the message.
+    /// </summary>
+    public static async Task<IReadOnlyList<MachineResult>> SendClipboardFilesAsync(
+        DeskBridgeConfig config, LocalSettings local, ClipboardFilesMessage files, PeerDirectory? directory = null, CancellationToken ct = default)
+    {
+        var results = await SendToAllAsync(config, local, files, directory, ct);
+        // The refusal is written in the other machine's language, but always names the message it did not know.
+        return results.Select(r => !r.Ok && r.Message.Contains(ClipboardFilesMessage.Type, StringComparison.Ordinal)
+            ? r with { Message = TooOldForClipboardFiles }
+            : r).ToList();
+    }
+
+    public static string TooOldForClipboardFiles => L.T("Its version of DeskBridge cannot paste files copied on another machine.");
+
+    private static async Task<IReadOnlyList<MachineResult>> SendToAllAsync(
+        DeskBridgeConfig config, LocalSettings local, ControlMessage message, PeerDirectory? directory, CancellationToken ct)
     {
         return await Task.WhenAll(config.Machines.Where(m => m.Id != local.Machine).Select(async machine =>
         {
             try
             {
                 await using var link = await ConnectAsync(config, local, machine.Id, directory, ct);
-                return await link.RequestAsync(clipboard, ct) switch
+                return await link.RequestAsync(message, ct) switch
                 {
                     OkMessage => new MachineResult(machine.Id, true, "", []),
                     ErrorMessage e => new MachineResult(machine.Id, false, e.Message, []),

@@ -178,6 +178,12 @@ public sealed class AgentHost : IAsyncDisposable
     /// <summary>Takes a clipboard from another machine; false (or unset) refuses it.</summary>
     public Func<string, ClipboardMessage, Task<bool>>? ClipboardHandler { get; set; }
 
+    /// <summary>Takes the list of files copied on another machine; false (or unset) refuses it.</summary>
+    public Func<string, ClipboardFilesMessage, Task<bool>>? ClipboardFilesHandler { get; set; }
+
+    /// <summary>The files copied here, for the machines that paste them (unset: none are given out).</summary>
+    public ClipboardFilesSource? ClipboardFiles { get; set; }
+
     /// <summary>
     /// Whether a machine may replace this one's configuration (configSync, or the config carried by a
     /// profile). Default: only the coordinator this agent connects to; an agent that connects to
@@ -401,6 +407,17 @@ public sealed class AgentHost : IAsyncDisposable
                 return ClipboardHandler is { } handler && await handler(from, clipboard)
                     ? new OkMessage()
                     : new ErrorMessage(L.T("This machine does not accept the clipboard of other machines."));
+
+            case ClipboardFilesMessage copied:
+                return ClipboardFilesHandler is { } filesHandler && await filesHandler(from, copied)
+                    ? new OkMessage()
+                    : new ErrorMessage(L.T("This machine does not accept files copied on other machines."));
+
+            case ClipboardFilesReadMessage read:
+                // Off the session's reading loop: a slow disk must not hold up the keyboard and mouse.
+                return ClipboardFiles is { } source
+                    ? await Task.Run(() => source.ReadAsync(from, read, ct), ct)
+                    : new ErrorMessage(ClipboardFilesSource.Gone);
 
             case AwakeMessage awake:
                 _awake.Heard(awake, IsLinkedClient(from), Environment.TickCount64);

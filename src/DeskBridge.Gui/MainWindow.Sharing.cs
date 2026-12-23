@@ -57,7 +57,14 @@ public partial class MainWindow
         if (_options.SnapshotDir is null)
             WatchHiddenFromCapture();
         if (_options.SnapshotDir is null)
-            SourceInitialized += (_, _) => _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
+        {
+            SourceInitialized += (_, _) =>
+            {
+                _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
+                _clipboard.FilesCopied += paths => _ = OfferCopiedFilesAsync(paths);
+                _clipboard.OtherCopied += () => _ = WithdrawCopiedFilesAsync();
+            };
+        }
     }
 
     private readonly Platform.Windows.Power _power = new();
@@ -76,6 +83,8 @@ public partial class MainWindow
                 AddLog(L.T("Clipboard ({kind}) received from {machine}.", ("kind", ClipboardKind(message)), ("machine", MachineName(from))));
             return applied;
         }).Task;
+        agent.ClipboardFiles = _copiedFiles;
+        agent.ClipboardFilesHandler = (from, message) => Dispatcher.InvokeAsync(() => TakeCopiedFilesAsync(from, message)).Task.Unwrap();
         agent.DiagnosticsProvider = OwnDiagnostics;
         agent.InputHandler = HandleInputAsync;
         agent.VideoHandler = HandleVideoAsync;
@@ -172,6 +181,7 @@ public partial class MainWindow
         UpdateAudio();
         if (_clipboard is not null)
             _clipboard.SendEnabled = _settings.ClipboardSend;
+        OnClipboardFilesSettings();
     }
 
     private void ChooseFilesFolder_Click(object sender, RoutedEventArgs e)

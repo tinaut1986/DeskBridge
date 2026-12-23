@@ -174,6 +174,8 @@ La tablet envía su pantalla y el receptor del sobremesa la muestra sin cambios,
 
 - **Portapapeles** (texto): con el servidor de shell se lee y escribe sin las restricciones de Android 10+ a las
   apps en segundo plano. Imágenes después.
+- **Archivos por copiar y pegar** (`clipboardFiles`, entre PC con Windows): la app no conoce esos mensajes y los
+  rechaza, sin más efecto.
 - **Archivos**: recibir a `Descargas` con `MediaStore`; enviar con "Compartir → DeskBridge".
 - **Sonido de la tablet al PC**: `AudioPlaybackCapture` (Android 10+, necesita `MediaProjection`). Las apps que
   lo prohíben no suenan. Mismo Opus en tramas de 10 ms.

@@ -44,6 +44,9 @@ namespace DeskBridge.Core.Control;
 [JsonDerivedType(typeof(DisplaysMessage), "displays")]
 [JsonDerivedType(typeof(IdentifyDisplaysMessage), "identifyDisplays")]
 [JsonDerivedType(typeof(ClipboardMessage), "clipboard")]
+[JsonDerivedType(typeof(ClipboardFilesMessage), ClipboardFilesMessage.Type)]
+[JsonDerivedType(typeof(ClipboardFilesReadMessage), "clipboardFilesRead")]
+[JsonDerivedType(typeof(ClipboardFilesDataMessage), "clipboardFilesData")]
 [JsonDerivedType(typeof(FileStartMessage), "fileStart")]
 [JsonDerivedType(typeof(FileChunkMessage), "fileChunk")]
 [JsonDerivedType(typeof(FileEndMessage), "fileEnd")]
@@ -227,6 +230,27 @@ public sealed record IdentifyDisplaysMessage(IReadOnlyList<DisplayLabel> Labels,
 
 /// <summary>Something copied on another machine: text, or an image as PNG (base64).</summary>
 public sealed record ClipboardMessage(string? Text, string? PngBase64) : ControlMessage;
+
+/// <summary>A file or folder copied on another machine.</summary>
+/// <param name="Path">Relative to what was copied ("folder\\file.txt"); a folder comes before what it contains.</param>
+public sealed record ClipboardFile(string Path, long Size, bool Folder = false, DateTime? ModifiedUtc = null);
+
+/// <summary>
+/// Files were copied on another machine (0.14 and later): only what they are. Their contents are asked for when they
+/// are pasted (<see cref="ClipboardFilesReadMessage"/>), by whoever knows <paramref name="Offer"/>. No files: the ones
+/// offered before are no longer on that machine's clipboard. Older versions, and Android, answer with an error.
+/// </summary>
+public sealed record ClipboardFilesMessage(Guid Offer, IReadOnlyList<ClipboardFile> Files) : ControlMessage
+{
+    public const string Type = "clipboardFiles";
+}
+
+/// <summary>Asks for part of a file offered with <see cref="ClipboardFilesMessage"/>, by its place in that list (never by path).</summary>
+public sealed record ClipboardFilesReadMessage(Guid Offer, int File, long Offset, int Count) : ControlMessage;
+
+/// <summary>Reply to <see cref="ClipboardFilesReadMessage"/>: as much as was asked for, less only at the end of the file.</summary>
+/// <param name="Length">The size of the whole file now (it may have changed since it was copied).</param>
+public sealed record ClipboardFilesDataMessage(string DataBase64, long Length) : ControlMessage;
 
 /// <summary>Starts sending one file; the agent answers ok (accepted) or error (refused).</summary>
 public sealed record FileStartMessage(Guid Transfer, string Name, long Size) : ControlMessage;
