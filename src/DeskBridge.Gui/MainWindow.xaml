@@ -580,8 +580,12 @@
                                         <ContextMenu x:Name="SendFilesMenu" />
                                     </Button.ContextMenu>
                                 </Button>
-                                <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,16,0"
-                                           Text="{l:T 'To send files, drop them on this window or use Send files to. Everything travels encrypted. On a work computer, check your company’s rules before sharing its clipboard or files.'}" />
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                    <TextBlock Style="{StaticResource Hint}"
+                                               Text="{l:T 'To send files, drop them on this window or use Send files to. Everything travels encrypted. On a work computer, check your company’s rules before sharing its clipboard or files.'}" />
+                                    <TextBlock Style="{StaticResource Hint}"
+                                               Text="{l:T 'Also from Explorer: right-click the files, Send to, DeskBridge (on Windows 11, Show more options first).'}" />
+                                </StackPanel>
                             </DockPanel>
                         </Border>
                     </StackPanel>

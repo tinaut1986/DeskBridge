@@ -144,6 +144,18 @@ teclado y el ratón, que van por la misma sesión).
 - Un DeskBridge como administrador no ve las unidades de red asignadas con letra por el usuario: los archivos
   copiados de ellas no se ofrecen (sí por su ruta `\\servidor\…`).
 
+### Enviar desde el menú del Explorador
+
+Un acceso directo en *Enviar a* (`%APPDATA%\Microsoft\Windows\SendTo`, lo crea y lo quita `Installation`) arranca
+`DeskBridge.exe --send` una sola vez con todos los archivos; un verbo propio en el registro arrancaría una copia por
+archivo. Esa copia solo entrega las rutas al DeskBridge abierto por una tubería (`FileHandover`) y termina.
+
+- La tubería es del usuario y el que recibe suele ser administrador: abre los archivos **suplantando** al que los
+  pide, para que ningún programa sin permisos le haga enviar algo que él no puede leer, y los deja abiertos hasta
+  enviarlos.
+- En Windows 11, *Enviar a* está en *Mostrar más opciones*. Salir en el primer nivel exige una extensión
+  `IExplorerCommand` con identidad de paquete (un paquete firmado con un certificado de confianza): no se ha hecho.
+
 ## Decisiones
 
 - **Mismo binario en todos los equipos**, sin servidor ni cliente fijos; el coordinador es el que tiene el

@@ -6,6 +6,13 @@ using DeskBridge.Core.Model;
 
 namespace DeskBridge.Core.Agent;
 
+/// <summary>A file to send.</summary>
+/// <param name="Open">Opens it for reading, when its turn comes; it is closed once sent.</param>
+public sealed record OutgoingFile(string Name, long Length, Func<Stream> Open)
+{
+    public static OutgoingFile At(string path) => new(Path.GetFileName(path), new FileInfo(path).Length, () => File.OpenRead(path));
+}
+
 /// <summary>What any machine can do with the others (not only the coordinator): clipboard and files.</summary>
 public static class Peers
 {
@@ -77,25 +84,36 @@ public static class Peers
 
     /// <summary>Sends files to one machine over a single session.</summary>
     /// <returns>Where each file was saved on the other machine.</returns>
-    public static async Task<IReadOnlyList<string>> SendFilesAsync(
+    public static Task<IReadOnlyList<string>> SendFilesAsync(
         DeskBridgeConfig config,
         LocalSettings local,
         string machineId,
         IReadOnlyList<string> paths,
         IProgress<(string File, long Done, long Total)>? progress = null,
         PeerDirectory? directory = null,
+        CancellationToken ct = default) =>
+        SendFilesAsync(config, local, machineId, paths.Select(OutgoingFile.At).ToList(), progress, directory, ct);
+
+    /// <inheritdoc cref="SendFilesAsync(DeskBridgeConfig, LocalSettings, string, IReadOnlyList{string}, IProgress{ValueTuple{string, long, long}}?, PeerDirectory?, CancellationToken)"/>
+    public static async Task<IReadOnlyList<string>> SendFilesAsync(
+        DeskBridgeConfig config,
+        LocalSettings local,
+        string machineId,
+        IReadOnlyList<OutgoingFile> files,
+        IProgress<(string File, long Done, long Total)>? progress = null,
+        PeerDirectory? directory = null,
         CancellationToken ct = default)
     {
         await using var link = await ConnectAsync(config, local, machineId, directory, ct);
         var saved = new List<string>();
-        long total = paths.Sum(p => new FileInfo(p).Length), done = 0;
+        long total = files.Sum(f => f.Length), done = 0;
         var buffer = new byte[ChunkBytes];
 
-        foreach (var path in paths)
+        foreach (var outgoing in files)
         {
             var transfer = Guid.NewGuid();
-            var name = Path.GetFileName(path);
-            await using var file = File.OpenRead(path);
+            var name = outgoing.Name;
+            await using var file = outgoing.Open();
             Expect<OkMessage>(await link.RequestAsync(new FileStartMessage(transfer, name, file.Length), ct));
 
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

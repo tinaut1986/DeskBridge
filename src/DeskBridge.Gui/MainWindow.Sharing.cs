@@ -275,7 +275,24 @@ public partial class MainWindow
         ToolTipService.SetShowOnDisabled(item, true);
     }
 
-    private async Task SendFilesAsync(MachineVm machine, IReadOnlyList<string> files)
+    private Task SendFilesAsync(MachineVm machine, IReadOnlyList<string> files)
+    {
+        try
+        {
+            return SendFilesAsync(machine, files.Select(OutgoingFile.At).ToList());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Gone or out of reach since it was chosen.
+            _vm.Status = ex.Message;
+            AddLog(ex.Message);
+            MessageBox.Show(this, ex.Message, "DeskBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <param name="fromExplorer">Started from Explorer's menu, perhaps with this window hidden: told with notifications.</param>
+    private async Task SendFilesAsync(MachineVm machine, IReadOnlyList<OutgoingFile> files, bool fromExplorer = false)
     {
         if (PeerContext() is not { } context)
             return; // the menus offer it disabled
@@ -288,6 +305,12 @@ public partial class MainWindow
             var text = L.T("Sent {count} files to {machine}.", ("count", saved.Count), ("machine", machine));
             _vm.Status = text;
             AddLog(text);
+            if (fromExplorer)
+                Notify(text, always: true);
+        }
+        catch (Exception ex) when (fromExplorer && ex is (ControlException or IOException or UnauthorizedAccessException))
+        {
+            Tell(L.T("Files not sent to {machine}: {error}", ("machine", machine), ("error", ex.Message)));
         }
         catch (Exception ex) when (ex is ControlException or IOException or UnauthorizedAccessException)
         {

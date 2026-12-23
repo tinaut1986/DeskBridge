@@ -2,17 +2,26 @@
 using System.Windows.Interop;
 using DeskBridge.Core.Localization;
 using DeskBridge.Gui.Updates;
+using DeskBridge.Platform.Windows;
 
 namespace DeskBridge.Gui;
 
 public partial class App : Application
 {
     private SingleInstance? _instance;
+    private FileHandover? _handover;
 
     private void OnStartup(object sender, StartupEventArgs e)
     {
         if (RunSecureMode(e.Args))
         {
+            Shutdown();
+            return;
+        }
+        // Explorer's menu (Send to, DeskBridge). Before anything that touches what the running copy has in use.
+        if (Array.IndexOf(e.Args, Installation.SendArgument) is >= 0 and var send)
+        {
+            HandFilesOver(e.Args[(send + 1)..]);
             Shutdown();
             return;
         }
@@ -80,12 +89,39 @@ public partial class App : Application
         window.Closed += (_, _) => Shutdown();
         SessionEnding += (_, _) => window.OnSessionEnding();
         if (options.SnapshotDir is null)
+        {
+            _handover = new FileHandover(FileHandover.SessionPipe,
+                files => Dispatcher.BeginInvoke(() => window.SendFromExplorer(files)), FileLog.Write);
+        }
+        if (options.SnapshotDir is null)
             _ = Task.Run(Installation.Register); // the Start menu shortcut and the Apps entry, with this version
 
         if (options.Minimized && options.SnapshotDir is null)
             new WindowInteropHelper(window).EnsureHandle(); // started with Windows: agent and clipboard run, window stays hidden
         else
             window.Show();
+    }
+
+    /// <summary>Passes the files chosen in Explorer on to the running DeskBridge, which sends them.</summary>
+    private static void HandFilesOver(string[] paths)
+    {
+        if (paths.Length == 0)
+            return;
+        var settings = UserSettings.Load(UserSettings.DefaultPath);
+        L.SetLanguage(L.Resolve(settings.Language, L.SystemLocales()));
+        string? problem = null;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            if (!Task.Run(() => FileHandover.SendAsync(FileHandover.SessionPipe, paths, TimeSpan.FromSeconds(3), timeout.Token)).GetAwaiter().GetResult())
+                problem = L.T("DeskBridge is not running. Open it and send the files again.");
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or OperationCanceledException)
+        {
+            problem = L.T("DeskBridge could not take the files. Try again.");
+        }
+        if (problem is not null)
+            MessageBox.Show(problem, "DeskBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     /// <summary>
@@ -172,6 +208,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _handover?.Dispose();
         _instance?.Dispose();
         base.OnExit(e);
     }

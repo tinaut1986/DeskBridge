@@ -73,6 +73,9 @@ A sidebar with these pages:
   - **microphone**: the coordinator lends its microphone; the other computer gets it through **VB-CABLE** (to be
     installed), and "CABLE Output" is its default microphone while it is in use;
   - clipboard (text and images) and files (drop them on the window, or *Send files to*);
+  - **files from Explorer's menu**: right-click them, *Send to*, *DeskBridge* (on Windows 11, *Show more options*
+    first). With more than one other computer, it asks which. They go to the folder the other computer saves
+    received files in; folders are not sent this way (copy and paste them instead);
   - **files by copy and paste**: Ctrl+C on files or folders in Explorer on one computer, Ctrl+V in a folder of the
     other. Nothing is transferred until they are pasted, with Explorer's own progress and cancel. The first computer
     has to send its clipboard; the other one, receive it and accept files. Always a copy, also after Ctrl+X; up to
