@@ -57,7 +57,14 @@ public partial class MainWindow
         if (_options.SnapshotDir is null)
             WatchHiddenFromCapture();
         if (_options.SnapshotDir is null)
-            SourceInitialized += (_, _) => _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
+        {
+            SourceInitialized += (_, _) =>
+            {
+                _clipboard = new ClipboardSync(this, SendClipboardAsync, AddLog) { SendEnabled = _settings.ClipboardSend };
+                _clipboard.FilesCopied += paths => _ = OfferCopiedFilesAsync(paths);
+                _clipboard.OtherCopied += () => _ = WithdrawCopiedFilesAsync();
+            };
+        }
     }
 
     private readonly Platform.Windows.Power _power = new();
@@ -76,6 +83,8 @@ public partial class MainWindow
                 AddLog(L.T("Clipboard ({kind}) received from {machine}.", ("kind", ClipboardKind(message)), ("machine", MachineName(from))));
             return applied;
         }).Task;
+        agent.ClipboardFiles = _copiedFiles;
+        agent.ClipboardFilesHandler = (from, message) => Dispatcher.InvokeAsync(() => TakeCopiedFilesAsync(from, message)).Task.Unwrap();
         agent.DiagnosticsProvider = OwnDiagnostics;
         agent.InputHandler = HandleInputAsync;
         agent.VideoHandler = HandleVideoAsync;
@@ -172,6 +181,7 @@ public partial class MainWindow
         UpdateAudio();
         if (_clipboard is not null)
             _clipboard.SendEnabled = _settings.ClipboardSend;
+        OnClipboardFilesSettings();
     }
 
     private void ChooseFilesFolder_Click(object sender, RoutedEventArgs e)
@@ -265,7 +275,24 @@ public partial class MainWindow
         ToolTipService.SetShowOnDisabled(item, true);
     }
 
-    private async Task SendFilesAsync(MachineVm machine, IReadOnlyList<string> files)
+    private Task SendFilesAsync(MachineVm machine, IReadOnlyList<string> files)
+    {
+        try
+        {
+            return SendFilesAsync(machine, files.Select(OutgoingFile.At).ToList());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Gone or out of reach since it was chosen.
+            _vm.Status = ex.Message;
+            AddLog(ex.Message);
+            MessageBox.Show(this, ex.Message, "DeskBridge", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <param name="fromExplorer">Started from Explorer's menu, perhaps with this window hidden: told with notifications.</param>
+    private async Task SendFilesAsync(MachineVm machine, IReadOnlyList<OutgoingFile> files, bool fromExplorer = false)
     {
         if (PeerContext() is not { } context)
             return; // the menus offer it disabled
@@ -278,6 +305,12 @@ public partial class MainWindow
             var text = L.T("Sent {count} files to {machine}.", ("count", saved.Count), ("machine", machine));
             _vm.Status = text;
             AddLog(text);
+            if (fromExplorer)
+                Notify(text, always: true);
+        }
+        catch (Exception ex) when (fromExplorer && ex is (ControlException or IOException or UnauthorizedAccessException))
+        {
+            Tell(L.T("Files not sent to {machine}: {error}", ("machine", machine), ("error", ex.Message)));
         }
         catch (Exception ex) when (ex is ControlException or IOException or UnauthorizedAccessException)
         {

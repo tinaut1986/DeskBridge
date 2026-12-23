@@ -11,8 +11,8 @@ namespace DeskBridge.Gui;
 /// <summary>
 /// DeskBridge installed for this user, without an installer and without administrator rights: the program in
 /// %LOCALAPPDATA%\DeskBridge\bin (where updates from the coordinator also go, so the firewall's permission and
-/// the sign-in task keep pointing at it), a Start menu shortcut, and an entry in Settings, Apps with an
-/// uninstaller. A published build started from anywhere else (Downloads) copies itself there first.
+/// the sign-in task keep pointing at it), a Start menu shortcut, another in Explorer's "Send to" menu, and an entry
+/// in Settings, Apps with an uninstaller. A published build started from anywhere else (Downloads) copies itself there first.
 /// </summary>
 public static class Installation
 {
@@ -23,6 +23,15 @@ public static class Installation
     public static string Exe => Path.Combine(Folder, "DeskBridge.exe");
 
     private static string Shortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "DeskBridge.lnk");
+
+    /// <summary>
+    /// In Explorer's "Send to" menu. That menu starts the program once with every file chosen; a verb of its own in the
+    /// registry would start it once per file.
+    /// </summary>
+    private static string SendToShortcut => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), "DeskBridge.lnk");
+
+    /// <summary>What follows are files to send (<see cref="SendToShortcut"/>).</summary>
+    public const string SendArgument = "--send";
 
     public static bool IsInstalledCopy =>
         Environment.ProcessPath is { } exe && string.Equals(Path.GetFullPath(exe), Path.GetFullPath(Exe), StringComparison.OrdinalIgnoreCase);
@@ -81,21 +90,23 @@ public static class Installation
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {
         }
-        CreateShortcut();
+        CreateShortcut(Shortcut, "", L.T("Use several computers with one keyboard and mouse, and share their displays."));
+        CreateShortcut(SendToShortcut, SendArgument, L.T("Send files to"));
     }
 
-    private static void CreateShortcut()
+    private static void CreateShortcut(string path, string arguments, string description)
     {
         try
         {
             if (Type.GetTypeFromProgID("WScript.Shell") is not { } type)
                 return;
             dynamic shell = Activator.CreateInstance(type)!;
-            dynamic link = shell.CreateShortcut(Shortcut);
+            dynamic link = shell.CreateShortcut(path);
             link.TargetPath = Exe;
+            link.Arguments = arguments;
             link.WorkingDirectory = Folder;
             link.IconLocation = Exe + ",0";
-            link.Description = L.T("Use several computers with one keyboard and mouse, and share their displays.");
+            link.Description = description;
             link.Save();
         }
         catch (Exception)
@@ -106,7 +117,7 @@ public static class Installation
 
     /// <summary>
     /// "--uninstall" (from Settings, Apps): asks, ends any running copy, removes the sign-in task, the start with
-    /// Windows, the shortcut and the Apps entry, and deletes the program once this process has ended. The
+    /// Windows, the shortcuts and the Apps entry, and deletes the program once this process has ended. The
     /// settings stay (a later install finds them).
     /// </summary>
     public static void Uninstall()
@@ -134,6 +145,7 @@ public static class Installation
             run?.DeleteValue("DeskBridge", throwOnMissingValue: false);
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
             File.Delete(Shortcut);
+            File.Delete(SendToShortcut);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {

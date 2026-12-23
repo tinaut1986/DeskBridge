@@ -41,7 +41,7 @@ public sealed class PeerLink : IAsyncDisposable
 {
     private readonly bool _owned;
 
-    internal PeerLink(ControlSession session, bool owned)
+    public PeerLink(ControlSession session, bool owned)
     {
         Session = session;
         _owned = owned;

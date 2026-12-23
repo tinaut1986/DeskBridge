@@ -559,6 +559,7 @@ public partial class MainWindow : Window
         L.Changed -= OnLanguageChanged;
         ThemeManager.Changed -= ScheduleRedraw;
         _clipboard?.Dispose();
+        CloseClipboardFiles();
         StopInputSharing();
         DisposeTray();
         // The agent's loops run on the thread pool, so blocking briefly here cannot deadlock.

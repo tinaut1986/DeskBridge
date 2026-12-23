@@ -122,6 +122,41 @@
   (siempre en `%LOCALAPPDATA%\DeskBridge\bin\DeskBridge.exe`, así el cortafuegos no vuelve a preguntar), pedir el
   log, sondear el driver, capturar la interfaz…
 
+### Archivos por copiar y pegar
+
+Copiar solo anuncia (`clipboardFiles`: un id de oferta y la lista de rutas relativas, tamaños y fechas). El
+contenido se pide al pegar (`clipboardFilesRead` → `clipboardFilesData`, trozos de 256 KB para no retrasar el
+teclado y el ratón, que van por la misma sesión).
+
+- **Donde se copia**: `CopiedFiles` recorre las carpetas y `ClipboardFilesSource` sirve los trozos. Quien lee nombra
+  un archivo por su posición en la oferta, nunca por ruta. Copiar otra cosa en ese equipo acaba la oferta, salvo
+  para el equipo que ya la estaba pegando, que puede terminar (como en Escritorio remoto) hasta que pase 2 minutos
+  sin leer. Desactivar el envío del portapapeles lo corta todo. Una lista vacía avisa a los demás de que quiten la
+  oferta de su portapapeles.
+- **Donde se pega**: `RemoteClipboardFile.Clean` limpia los nombres y `VirtualFileClipboard` (Platform) pone en el
+  portapapeles un objeto OLE con `FileGroupDescriptorW` y `FileContents` (`IStream`), como Escritorio remoto. El
+  Explorador lo lee aunque DeskBridge corra como administrador (comprobado). Cada oferta tiene su hilo STA, porque
+  cada lectura espera a la red; sigue vivo mientras quede un pegado en marcha.
+- `RemoteClipboardFile` pide unos trozos por adelantado y, si se cae la conexión, sigue donde iba en cuanto vuelve;
+  pasados 20 s da error y el Explorador borra el archivo a medias.
+- Hacen falta *Enviar lo que copio* en un equipo, y *Poner en el portapapeles…* y *Aceptar archivos* en el otro.
+- Compatibilidad: una versión anterior (o Android) contesta que no conoce `clipboardFiles`; se anota una vez en el
+  registro y lo demás sigue igual.
+- Un DeskBridge como administrador no ve las unidades de red asignadas con letra por el usuario: los archivos
+  copiados de ellas no se ofrecen (sí por su ruta `\\servidor\…`).
+
+### Enviar desde el menú del Explorador
+
+Un acceso directo en *Enviar a* (`%APPDATA%\Microsoft\Windows\SendTo`, lo crea y lo quita `Installation`) arranca
+`DeskBridge.exe --send` una sola vez con todos los archivos; un verbo propio en el registro arrancaría una copia por
+archivo. Esa copia solo entrega las rutas al DeskBridge abierto por una tubería (`FileHandover`) y termina.
+
+- La tubería es del usuario y el que recibe suele ser administrador: abre los archivos **suplantando** al que los
+  pide, para que ningún programa sin permisos le haga enviar algo que él no puede leer, y los deja abiertos hasta
+  enviarlos.
+- En Windows 11, *Enviar a* está en *Mostrar más opciones*. Salir en el primer nivel exige una extensión
+  `IExplorerCommand` con identidad de paquete (un paquete firmado con un certificado de confianza): no se ha hecho.
+
 ## Decisiones
 
 - **Mismo binario en todos los equipos**, sin servidor ni cliente fijos; el coordinador es el que tiene el
