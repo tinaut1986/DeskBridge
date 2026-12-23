@@ -113,27 +113,45 @@ public sealed class ClipboardFilesTests : IDisposable
     }
 
     [Fact]
-    public async Task A_newer_copy_replaces_the_offer_but_a_file_being_read_goes_on_to_its_end()
+    public async Task After_a_newer_copy_only_a_machine_already_pasting_can_finish()
     {
         var paths = new[] { Write("a.txt", [1, 2]), Write("b.txt", [3]) };
-        using var source = new ClipboardFilesSource { CloseAfter = TimeSpan.FromMilliseconds(200) };
+        using var source = new ClipboardFilesSource { CloseAfter = TimeSpan.FromMilliseconds(100), PasteOverAfter = TimeSpan.FromSeconds(2) };
         var old = source.Offer(CopiedFiles.List(paths)!).Offer;
         Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(old, 0, 0, 1)));
 
         var now = source.Offer(CopiedFiles.List([paths[1]])!).Offer;
         Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(old, 0, 1, 1)));
-        Assert.Equal(ClipboardFilesSource.Gone, await Refused(source, new(old, 1, 0, 1)));
-        Assert.IsType<ErrorMessage>(await source.ReadAsync("tablet", new(old, 0, 1, 1))); // only whoever was reading it
-        Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(now, 0, 0, 1)));
+        Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(old, 1, 0, 1))); // not begun before
+        Assert.Equal(ClipboardFilesSource.Gone, Assert.IsType<ErrorMessage>(await source.ReadAsync("tablet", new(old, 0, 0, 1))).Message);
+        Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("tablet", new(now, 0, 0, 1)));
 
-        // Once nobody reads it, it is closed: no longer readable.
-        for (int i = 0; i < 40; i++)
-        {
-            await Task.Delay(500);
-            if (await source.ReadAsync("laptop", new(old, 0, 1, 1)) is ErrorMessage)
-                return;
-        }
-        Assert.Fail("The file of the old offer stayed open.");
+        // Copying again, or something that is not files, does not cut it either.
+        source.Withdraw();
+        Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(old, 1, 0, 1)));
+
+        await Task.Delay(2500); // nothing read meanwhile: that paste is over
+        Assert.Equal(ClipboardFilesSource.Gone, await Refused(source, new(old, 1, 0, 1)));
+    }
+
+    [Fact]
+    public async Task An_offer_nobody_was_pasting_ends_with_a_newer_copy()
+    {
+        using var source = new ClipboardFilesSource();
+        var copied = CopiedFiles.List([Write("a.txt", [1])])!;
+        var old = source.Offer(copied).Offer;
+        source.Offer(copied);
+        Assert.Equal(ClipboardFilesSource.Gone, await Refused(source, new(old, 0, 0, 1)));
+    }
+
+    [Fact]
+    public async Task No_longer_sharing_cuts_a_paste_going_on()
+    {
+        using var source = new ClipboardFilesSource();
+        var offer = source.Offer(CopiedFiles.List([Write("a.txt", [1, 2])])!).Offer;
+        Assert.IsType<ClipboardFilesDataMessage>(await source.ReadAsync("laptop", new(offer, 0, 0, 1)));
+        Assert.Equal(offer, source.Stop()!.Offer);
+        Assert.Equal(ClipboardFilesSource.Gone, await Refused(source, new(offer, 0, 1, 1)));
     }
 
     // ------------------------------------------------------------------ pasting

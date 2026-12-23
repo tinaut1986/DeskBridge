@@ -129,9 +129,10 @@ contenido se pide al pegar (`clipboardFilesRead` → `clipboardFilesData`, trozo
 teclado y el ratón, que van por la misma sesión).
 
 - **Donde se copia**: `CopiedFiles` recorre las carpetas y `ClipboardFilesSource` sirve los trozos. Quien lee nombra
-  un archivo por su posición en la oferta vigente, nunca por ruta. Copiar otra cosa en ese equipo acaba la oferta:
-  los archivos que ya se estaban leyendo terminan, los que no habían empezado se rechazan. Una lista vacía avisa a
-  los demás de que quiten la oferta de su portapapeles.
+  un archivo por su posición en la oferta, nunca por ruta. Copiar otra cosa en ese equipo acaba la oferta, salvo
+  para el equipo que ya la estaba pegando, que puede terminar (como en Escritorio remoto) hasta que pase 2 minutos
+  sin leer. Desactivar el envío del portapapeles lo corta todo. Una lista vacía avisa a los demás de que quiten la
+  oferta de su portapapeles.
 - **Donde se pega**: `RemoteClipboardFile.Clean` limpia los nombres y `VirtualFileClipboard` (Platform) pone en el
   portapapeles un objeto OLE con `FileGroupDescriptorW` y `FileContents` (`IStream`), como Escritorio remoto. El
   Explorador lo lee aunque DeskBridge corra como administrador (comprobado). Cada oferta tiene su hilo STA, porque

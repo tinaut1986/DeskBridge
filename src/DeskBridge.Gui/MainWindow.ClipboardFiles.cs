@@ -72,10 +72,11 @@ public partial class MainWindow
     }
 
     /// <summary>The files copied here are no longer on the clipboard (or no longer shared): the others take them off theirs.</summary>
-    private async Task WithdrawCopiedFilesAsync()
+    /// <param name="cut">Also for a machine pasting them right now, which otherwise can finish.</param>
+    private async Task WithdrawCopiedFilesAsync(bool cut = false)
     {
         _listing?.Cancel();
-        if (_copiedFiles.Withdraw() is { } gone && _agent is not null && PeerContext() is { } context)
+        if ((cut ? _copiedFiles.Stop() : _copiedFiles.Withdraw()) is { } gone && _agent is not null && PeerContext() is { } context)
             await SendCopiedFilesAsync(context, gone);
     }
 
@@ -148,7 +149,7 @@ public partial class MainWindow
     private void OnClipboardFilesSettings()
     {
         if (!_settings.ClipboardSend)
-            _ = WithdrawCopiedFilesAsync();
+            _ = WithdrawCopiedFilesAsync(cut: true);
         if (!_settings.ClipboardReceive || !_settings.AcceptFiles)
             DropRemoteFiles();
     }

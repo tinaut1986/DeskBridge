@@ -86,8 +86,8 @@ public sealed record CopiedFiles(IReadOnlyList<ClipboardFile> Files, IReadOnlyLi
 
 /// <summary>
 /// Gives the other machines the contents of the files copied here, when they paste them. They can only name a file by
-/// its place in the current offer, which only the machines it was sent to know: never by path. Copying something else
-/// ends the offer, though a file already being read is given to its end.
+/// its place in an offer, which only the machines it was sent to know: never by path. Copying something else ends the
+/// offer, except for a machine that was already pasting it: as with Remote Desktop, that paste can finish.
 /// </summary>
 public sealed class ClipboardFilesSource : IDisposable
 {
@@ -96,6 +96,12 @@ public sealed class ClipboardFilesSource : IDisposable
 
     /// <summary>A file nobody has asked for since this long is closed (a cancelled paste says nothing).</summary>
     public TimeSpan CloseAfter { get; init; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>
+    /// A replaced offer ends for a machine that has read nothing from it for this long: its paste is over. Not sooner,
+    /// as Explorer may be asking whether to replace a file.
+    /// </summary>
+    public TimeSpan PasteOverAfter { get; init; } = TimeSpan.FromMinutes(2);
 
     private sealed class OpenFile(Microsoft.Win32.SafeHandles.SafeFileHandle handle, long length)
     {
@@ -108,6 +114,12 @@ public sealed class ClipboardFilesSource : IDisposable
     private readonly Dictionary<(string From, Guid Offer, int File), OpenFile> _open = [];
     private readonly Timer _closer;
     private (Guid Id, CopiedFiles Copied)? _current;
+
+    /// <summary>Offers no longer in place that some machine was pasting then.</summary>
+    private readonly Dictionary<Guid, CopiedFiles> _replaced = [];
+
+    /// <summary>When each machine last read something from each offer.</summary>
+    private readonly Dictionary<(Guid Offer, string From), long> _lastRead = [];
 
     public ClipboardFilesSource() => _closer = new Timer(_ => CloseIdle());
 
@@ -128,12 +140,16 @@ public sealed class ClipboardFilesSource : IDisposable
     {
         var id = Guid.NewGuid();
         lock (_gate)
+        {
+            Replace();
             _current = (id, copied);
+        }
         return new ClipboardFilesMessage(id, copied.Files);
     }
 
     /// <summary>
-    /// Nothing is offered any more. The message tells the other machines so; null when nothing was offered.
+    /// Nothing is offered any more (a paste going on can finish). The message tells the other machines so; null when
+    /// nothing was offered.
     /// </summary>
     public ClipboardFilesMessage? Withdraw()
     {
@@ -141,10 +157,38 @@ public sealed class ClipboardFilesSource : IDisposable
         {
             if (_current is not { } current)
                 return null;
-            _current = null;
+            Replace();
             return new ClipboardFilesMessage(current.Id, []);
         }
     }
+
+    /// <summary>Like <see cref="Withdraw"/>, cutting any paste going on: files are no longer shared from here.</summary>
+    public ClipboardFilesMessage? Stop()
+    {
+        lock (_gate)
+        {
+            var gone = Withdraw();
+            _replaced.Clear();
+            _lastRead.Clear();
+            foreach (var file in _open.Values)
+                file.Handle.Dispose();
+            _open.Clear();
+            return gone;
+        }
+    }
+
+    private void Replace()
+    {
+        if (_current is { } old && _lastRead.Keys.Any(k => k.Offer == old.Id && Pasting(k.Offer, k.From)))
+        {
+            _replaced[old.Id] = old.Copied;
+            _closer.Change(CloseAfter / 2, CloseAfter / 2);
+        }
+        _current = null;
+    }
+
+    private bool Pasting(Guid offer, string from) =>
+        _lastRead.TryGetValue((offer, from), out var last) && Environment.TickCount64 - last <= PasteOverAfter.TotalMilliseconds;
 
     public async Task<ControlMessage> ReadAsync(string from, ClipboardFilesReadMessage m, CancellationToken ct = default)
     {
@@ -176,18 +220,20 @@ public sealed class ClipboardFilesSource : IDisposable
         var key = (from, m.Offer, m.File);
         lock (_gate)
         {
+            var copied = _current is { } current && current.Id == m.Offer ? current.Copied
+                : Pasting(m.Offer, from) ? _replaced.GetValueOrDefault(m.Offer)
+                : null;
+            if (copied is null || m.File < 0 || m.File >= copied.Files.Count || copied.Files[m.File].Folder)
+                return null;
             if (!_open.TryGetValue(key, out var file))
             {
-                if (_current is not { } current || current.Id != m.Offer
-                    || m.File < 0 || m.File >= current.Copied.Files.Count || current.Copied.Files[m.File].Folder)
-                    return null;
                 // Like Explorer, whoever is using the file can go on doing so.
-                var handle = File.OpenHandle(current.Copied.Paths[m.File], FileMode.Open, FileAccess.Read,
+                var handle = File.OpenHandle(copied.Paths[m.File], FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 _open[key] = file = new OpenFile(handle, RandomAccess.GetLength(handle));
                 _closer.Change(CloseAfter / 2, CloseAfter / 2);
             }
-            file.LastUse = Environment.TickCount64;
+            file.LastUse = _lastRead[(m.Offer, from)] = Environment.TickCount64;
             return file;
         }
     }
@@ -201,7 +247,11 @@ public sealed class ClipboardFilesSource : IDisposable
                 file.Handle.Dispose();
                 _open.Remove(key);
             }
-            if (_open.Count == 0)
+            foreach (var key in _lastRead.Keys.Where(k => !Pasting(k.Offer, k.From)).ToList())
+                _lastRead.Remove(key);
+            foreach (var offer in _replaced.Keys.Where(id => !_lastRead.Keys.Any(k => k.Offer == id)).ToList())
+                _replaced.Remove(offer);
+            if (_open.Count == 0 && _replaced.Count == 0)
                 _closer.Change(Timeout.Infinite, Timeout.Infinite);
         }
     }
@@ -210,11 +260,8 @@ public sealed class ClipboardFilesSource : IDisposable
     {
         lock (_gate)
         {
+            Stop();
             _closer.Dispose();
-            _current = null;
-            foreach (var file in _open.Values)
-                file.Handle.Dispose();
-            _open.Clear();
         }
     }
 }
