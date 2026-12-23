@@ -74,8 +74,8 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     {
         Placed.Clear();
         PlacedDevices.Clear();
-        bool installed = await Task.Run(IsInstalled, ct);
-        if (!installed && displays.Count > 0 && await Task.Run(() => EnableDisabledDriver(log), ct))
+        bool installed = await Task.Run(IsInstalled, ct), started = false;
+        if (!installed && displays.Count > 0 && await Task.Run(() => EnableDisabledDriver(log, () => PrepareStart(displays)), ct))
         {
             for (int i = 0; i < 20 && !(installed = await Task.Run(IsInstalled, ct)); i++)
                 await Task.Delay(500, ct);
@@ -83,13 +83,15 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                           : "[virtual displays] the Virtual Display Driver did not answer after enabling it");
             if (installed)
                 TryDelete(DisabledMarkPath);
+            started = installed;
         }
-        if (!installed && displays.Count > 0 && await Task.Run(RestartStoppedDriver, ct))
+        if (!installed && displays.Count > 0 && await Task.Run(() => RestartStoppedDriver(() => PrepareStart(displays)), ct))
         {
             for (int i = 0; i < 20 && !(installed = await Task.Run(IsInstalled, ct)); i++)
                 await Task.Delay(500, ct);
             log(installed ? "[virtual displays] the Virtual Display Driver is running again"
                           : "[virtual displays] the Virtual Display Driver did not come back after restarting it");
+            started = installed;
         }
         if (!installed)
         {
@@ -126,6 +128,12 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         // listed by Windows' display settings (at the driver's 800x600), as if a display were left over.
         // A size the driver does not list cannot be given to its monitors (e.g. a laptop's 2880x1800): added to its
         // settings once, then the driver is reloaded to read them.
+        // A driver just started answers before its monitors are there. Counted then, there were none, and it was asked
+        // for the one it was about to add: that reload made it crash. It was started with the right count
+        // (PrepareStart), so its monitors only have to be waited for. A moment too when it already answered: it may
+        // have been started just now from somewhere else (its banner, Device Manager).
+        for (int i = 0; i < (started ? 40 : 8) && VirtualMonitors().Count < displays.Count; i++)
+            await Task.Delay(250, ct);
         bool reload = await Task.Run(() => AddMissingResolutions(displays), ct);
         int have = VirtualMonitors().Count;
         int want = displays.Count == 0 ? have : displays.Count;
@@ -277,13 +285,19 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             WindowsDisplayDetector.MakePrimary(physical.Config.Id, log);
         }
         new MttVirtualDisplays(log).DetachAll(monitors.Where(IsAttached).ToList());
+        // Disabling the driver takes its monitors away on its own. A count of zero first reloads it, which can make
+        // it crash or stop answering: only when it cannot be disabled.
+        if (DisableDriver(log))
+        {
+            log($"[virtual displays] removed ({monitors.Count}): only the physical displays are left, until a profile needs them again");
+            return;
+        }
         if (Send("SETDISPLAYCOUNT 0", wantReply: false) is null)
         {
             log("[virtual displays] the Virtual Display Driver did not take the new monitor count");
             return;
         }
         log($"[virtual displays] removed ({monitors.Count}): only the physical displays are left, until a profile needs them again");
-        DisableDriver(log);
     }
 
     /// <summary>Whether the driver has monitors, on the desktop or kept aside (left over from a previous run, for example).</summary>
@@ -293,10 +307,11 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     public static bool HasAttachedMonitors() => VirtualMonitors().Any(IsAttached);
 
     /// <summary>
-    /// Windows is shutting down: the driver's count goes to zero before anything else, with no display change of
-    /// this process (each one waits for every window to hear of it, which can last until Windows ends the process,
-    /// and that left the virtual monitors for the next start). The driver takes its monitors away as if they were
-    /// unplugged, and Windows puts the saved arrangement of the remaining displays back. True when it was sent.
+    /// Windows is shutting down: the driver is disabled before anything else (or, when it cannot be, its count goes
+    /// to zero), with no display change of this process (each one waits for every window to hear of it, which can
+    /// last until Windows ends the process, and that left the virtual monitors for the next start). Its monitors go
+    /// away as if they were unplugged, and Windows puts the saved arrangement of the remaining displays back. True
+    /// when it was done.
     /// </summary>
     public static bool RemoveAllNow(Action<string> log)
     {
@@ -305,13 +320,17 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         var monitors = VirtualMonitors();
         if (monitors.Count == 0)
             return false;
+        if (DisableDriver(log, waitMs: 5000))
+        {
+            log($"[virtual displays] removed ({monitors.Count}) before Windows shuts down");
+            return true;
+        }
         if (Send("SETDISPLAYCOUNT 0", wantReply: false) is null)
         {
             log("[virtual displays] the Virtual Display Driver did not take the new monitor count");
             return false;
         }
         log($"[virtual displays] removed ({monitors.Count}) before Windows shuts down");
-        DisableDriver(log, waitMs: 5000);
         return true;
     }
 
@@ -333,9 +352,10 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     /// driver starts with at least one monitor (a count of 0 in its settings is read as 1), so after a restart
     /// without DeskBridge running, a virtual monitor nobody shows was back on the desktop (the cursor and windows
     /// could go there, and the sign-in screen when it was the primary display). Needs administrator rights;
-    /// enabled again when a profile needs virtual displays (<see cref="EnableDisabledDriver"/>).
+    /// enabled again when a profile needs virtual displays (<see cref="EnableDisabledDriver"/>). True when it is
+    /// disabled and its monitors are gone.
     /// </summary>
-    public static void DisableDriver(Action<string> log, int waitMs = 15000)
+    public static bool DisableDriver(Action<string> log, int waitMs = 15000)
     {
         try
         {
@@ -343,22 +363,32 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             {
                 log("[virtual displays] without administrator rights the Virtual Display Driver cannot be disabled: "
                     + "it may start with one virtual monitor next time, until DeskBridge removes it");
-                return;
+                return false;
             }
             // Every copy of the device: one left enabled would bring a virtual monitor back after a restart.
             var enabled = SafeFindDevices().Where(d => d.Enabled).Select(d => d.InstanceId).ToList();
             if (enabled.Count == 0)
-                return;
+                return false;
             string instances = string.Join(", ", enabled);
             Directory.CreateDirectory(Path.GetDirectoryName(DisabledMarkPath)!);
             File.WriteAllText(DisabledMarkPath, instances);
             foreach (var instance in enabled)
                 RunPnpUtil($"/disable-device \"{instance}\"", waitMs / enabled.Count);
+            bool gone = false;
+            for (int i = 0; i < 12 && !(gone = !SafeFindDevices().Any(d => d.Enabled) && VirtualMonitors().Count == 0); i++)
+                Thread.Sleep(250);
+            if (!gone)
+            {
+                log($"[virtual displays] the Virtual Display Driver could not be disabled ({instances})");
+                return false;
+            }
             log($"[virtual displays] the Virtual Display Driver is disabled ({instances}) until a profile needs it: no virtual monitor after a restart");
+            return true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             log($"[virtual displays] disabling the Virtual Display Driver failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -389,7 +419,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     /// asked to (its pipe takes a moment to appear); the mark goes only once the driver answers. Without
     /// administrator rights, Windows asks for them.
     /// </summary>
-    private static bool EnableDisabledDriver(Action<string> log)
+    private static bool EnableDisabledDriver(Action<string> log, Action prepare)
     {
         try
         {
@@ -400,6 +430,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             if (!marked && device.Present)
                 return false; // disabled by hand
             log($"[virtual displays] bringing the Virtual Display Driver's device back ({device})");
+            prepare();
             if (!IsElevated())
                 return RunElevated(ReviveArgument);
             ReviveDevice(log);
@@ -634,7 +665,45 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     /// Adds to the driver's settings every planned size it does not list yet (at 60 Hz; its global refresh rates
     /// apply too). True when the file changed, so the driver has to be reloaded. Needs administrator rights.
     /// </summary>
-    private bool AddMissingResolutions(IReadOnlyList<VirtualDisplaySpec> displays)
+    private bool AddMissingResolutions(IReadOnlyList<VirtualDisplaySpec> displays) => UpdateSettings(displays, count: null);
+
+    /// <summary>
+    /// Before the driver starts: its settings get the sizes and the number of monitors the profile needs, so it
+    /// starts with them instead of being reloaded for them right after.
+    /// </summary>
+    private void PrepareStart(IReadOnlyList<VirtualDisplaySpec> displays) => UpdateSettings(displays, displays.Count);
+
+    /// <summary>
+    /// The driver's settings with these sizes among the ones it offers and, when given, this monitor count. Returns
+    /// the sizes added and whether anything changed; settings without a list of sizes are left as they are.
+    /// </summary>
+    public static (IReadOnlyList<(int Width, int Height)> Added, bool Changed) EditSettings(
+        System.Xml.Linq.XDocument doc, IEnumerable<(int Width, int Height)> sizes, int? count)
+    {
+        if (doc.Descendants("resolutions").FirstOrDefault() is not { } list)
+            return ([], false);
+        static int Value(System.Xml.Linq.XElement e, string name) =>
+            int.TryParse((string?)e.Element(name), out var v) ? v : 0;
+        var have = list.Elements("resolution").Select(r => (Value(r, "width"), Value(r, "height"))).ToHashSet();
+        var missing = sizes.Where(size => !have.Contains(size)).Distinct().ToList();
+        foreach (var (width, height) in missing)
+        {
+            list.Add(new System.Xml.Linq.XElement("resolution",
+                new System.Xml.Linq.XElement("width", width),
+                new System.Xml.Linq.XElement("height", height),
+                new System.Xml.Linq.XElement("refresh_rate", 60)));
+        }
+        bool changed = missing.Count > 0;
+        if (count is { } wanted && doc.Descendants("monitors").FirstOrDefault()?.Element("count") is { } current
+            && current.Value.Trim() != wanted.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        {
+            current.Value = wanted.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            changed = true;
+        }
+        return (missing, changed);
+    }
+
+    private bool UpdateSettings(IReadOnlyList<VirtualDisplaySpec> displays, int? count)
     {
         try
         {
@@ -642,23 +711,13 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             if (!File.Exists(path) || displays.Count == 0)
                 return false;
             var doc = System.Xml.Linq.XDocument.Load(path, System.Xml.Linq.LoadOptions.PreserveWhitespace);
-            if (doc.Descendants("resolutions").FirstOrDefault() is not { } list)
+            var (missing, changed) = EditSettings(doc, displays.Select(d => (d.Width, d.Height)), count);
+            if (!changed)
                 return false;
-            static int Value(System.Xml.Linq.XElement e, string name) =>
-                int.TryParse((string?)e.Element(name), out var v) ? v : 0;
-            var have = list.Elements("resolution").Select(r => (Value(r, "width"), Value(r, "height"))).ToHashSet();
-            var missing = displays.Select(d => (d.Width, d.Height)).Where(size => !have.Contains(size)).Distinct().ToList();
-            if (missing.Count == 0)
-                return false;
-            foreach (var (width, height) in missing)
-            {
-                list.Add(new System.Xml.Linq.XElement("resolution",
-                    new System.Xml.Linq.XElement("width", width),
-                    new System.Xml.Linq.XElement("height", height),
-                    new System.Xml.Linq.XElement("refresh_rate", 60)));
-            }
             doc.Save(path);
-            log($"[virtual displays] added to the driver's sizes: {string.Join(", ", missing.Select(m => $"{m.Width}x{m.Height}"))}; reloading it");
+            if (missing.Count > 0)
+                log($"[virtual displays] added to the driver's sizes: {string.Join(", ", missing.Select(m => $"{m.Width}x{m.Height}"))}"
+                    + (count is null ? "; reloading it" : ""));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
@@ -693,7 +752,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
     /// reload): restart the device, as disabling and enabling it in Device Manager does. At most once every few
     /// minutes, so a driver that keeps failing is not restarted in a loop. Needs administrator rights.
     /// </summary>
-    private bool RestartStoppedDriver()
+    private bool RestartStoppedDriver(Action prepare)
     {
         if (DateTime.UtcNow - _lastRestart < TimeSpan.FromMinutes(5))
             return false;
@@ -708,6 +767,7 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                 return false;
             }
             _lastRestart = DateTime.UtcNow;
+            prepare();
             RestartDevices(log);
             return true;
         }
