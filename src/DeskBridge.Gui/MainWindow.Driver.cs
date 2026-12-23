@@ -9,7 +9,8 @@ namespace DeskBridge.Gui;
 
 /// <summary>
 /// The Virtual Display Driver: when the applied profile asks this machine for virtual displays that another
-/// machine shows, and the driver is missing, a banner (and a notification) offers to install it with winget.
+/// machine shows, and the driver is missing, a banner (and a notification) offers to install it with winget; when
+/// it is installed but does not answer, to restart it (installing it again would add a second copy).
 /// Once it is there, the profile is put in place again here and the streams start over with the real virtual
 /// displays.
 /// </summary>
@@ -35,18 +36,49 @@ public partial class MainWindow
         }
         if (MttVirtualDisplays.IsInstalled())
             return;
+        bool stuck = MttVirtualDisplays.HasDevice();
         Dispatcher.BeginInvoke(() =>
         {
+            DriverInstallButton.Visibility = DriverMissingText.Visibility = stuck ? Visibility.Collapsed : Visibility.Visible;
+            DriverRestartButton.Visibility = DriverStuckText.Visibility = stuck ? Visibility.Visible : Visibility.Collapsed;
             DriverBanner.Visibility = Visibility.Visible;
             WatchForDriver(); // installed, enabled again or restarted by hand: noticed within seconds
             if (!_driverNoticeShown)
             {
                 _driverNoticeShown = true;
-                Notify(here == plan.Coordinator
+                Notify(stuck ? L.T("The Virtual Display Driver of this PC is installed but does not answer. Open DeskBridge to restart it.")
+                    : here == plan.Coordinator
                     ? L.T("This PC needs the Virtual Display Driver to create the displays the other machines show. Open DeskBridge to install it.")
                     : L.T("This PC needs the Virtual Display Driver to create the displays the coordinator shows. Open DeskBridge to install it."));
             }
         });
+    }
+
+    /// <summary>Restarts the driver's device; <see cref="WatchForDriver"/> notices when it answers and puts the profile back.</summary>
+    private async void RestartDriver_Click(object sender, RoutedEventArgs e)
+    {
+        DriverRestartButton.IsEnabled = false;
+        try
+        {
+            bool? answers = await Task.Run<bool?>(async () =>
+            {
+                if (!MttVirtualDisplays.RestartDriver(AddLog))
+                    return null; // not restarted (the administrator prompt was refused, for example): the log says why
+                for (int i = 0; i < 10; i++)
+                {
+                    if (MttVirtualDisplays.IsInstalled())
+                        return true;
+                    await Task.Delay(500);
+                }
+                return false;
+            });
+            if (answers == false)
+                _vm.Status = L.T("The Virtual Display Driver still does not answer. Restart this PC to get it back.");
+        }
+        finally
+        {
+            DriverRestartButton.IsEnabled = true;
+        }
     }
 
     /// <summary>

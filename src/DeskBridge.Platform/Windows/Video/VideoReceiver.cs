@@ -245,7 +245,8 @@ public sealed class VideoReceiver : IAsyncDisposable
         }
         _stop.Cancel();
         await _channel.DisposeAsync(); // unblocks the receive
-        _thread.Join(3000);
-        _stop.Dispose();
+        // Still running on a PC that is not responding: its window cancels _stop when it closes (see VideoSender).
+        if (_thread.Join(3000))
+            _stop.Dispose();
     }
 }

@@ -345,12 +345,16 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
                     + "it may start with one virtual monitor next time, until DeskBridge removes it");
                 return;
             }
-            if (FindDriverInstance() is not { } instance)
+            // Every copy of the device: one left enabled would bring a virtual monitor back after a restart.
+            var enabled = SafeFindDevices().Where(d => d.Enabled).Select(d => d.InstanceId).ToList();
+            if (enabled.Count == 0)
                 return;
+            string instances = string.Join(", ", enabled);
             Directory.CreateDirectory(Path.GetDirectoryName(DisabledMarkPath)!);
-            File.WriteAllText(DisabledMarkPath, instance);
-            RunPnpUtil($"/disable-device \"{instance}\"", waitMs);
-            log($"[virtual displays] the Virtual Display Driver is disabled ({instance}) until a profile needs it: no virtual monitor after a restart");
+            File.WriteAllText(DisabledMarkPath, instances);
+            foreach (var instance in enabled)
+                RunPnpUtil($"/disable-device \"{instance}\"", waitMs / enabled.Count);
+            log($"[virtual displays] the Virtual Display Driver is disabled ({instances}) until a profile needs it: no virtual monitor after a restart");
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -391,25 +395,14 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         {
             var device = SafeFindDevice();
             bool marked = File.Exists(DisabledMarkPath);
-            if (device is null || (device.Present && !device.DisabledFlag && device.Problem != 22))
+            if (device is null || device.Enabled)
                 return false; // not installed, or running (one that does not answer is restarted instead)
             if (!marked && device.Present)
                 return false; // disabled by hand
             log($"[virtual displays] bringing the Virtual Display Driver's device back ({device})");
-            if (IsElevated())
-                ReviveDevice(log);
-            else if (Path.GetFileName(Environment.ProcessPath)?.Equals("DeskBridge.exe", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                using var elevated = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, ReviveArgument)
-                {
-                    UseShellExecute = true,
-                    Verb = "runas",
-                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
-                });
-                elevated?.WaitForExit(30_000);
-            }
-            else
-                return false;
+            if (!IsElevated())
+                return RunElevated(ReviveArgument);
+            ReviveDevice(log);
             return true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -419,15 +412,80 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         }
     }
 
-    private static VirtualDisplayDevice.State? SafeFindDevice()
+    /// <summary>Starts a copy of DeskBridge.exe with administrator rights (Windows asks) that does one thing and exits.</summary>
+    private static bool RunElevated(string argument)
+    {
+        if (Path.GetFileName(Environment.ProcessPath)?.Equals("DeskBridge.exe", StringComparison.OrdinalIgnoreCase) != true)
+            return false;
+        using var elevated = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, argument)
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+            WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+        });
+        elevated?.WaitForExit(60_000);
+        return true;
+    }
+
+    /// <summary>The argument that makes DeskBridge.exe run <see cref="RestartDevices"/> and exit (started elevated).</summary>
+    public const string RestartArgument = "--restart-virtual-display-driver";
+
+    /// <summary>
+    /// Restarts the driver's device, as disabling and enabling it in Device Manager does: every enabled copy, as
+    /// all of them serve the same pipe and which one is stuck cannot be told from here. With none enabled, one is
+    /// brought back. Needs administrator rights.
+    /// </summary>
+    public static void RestartDevices(Action<string> log)
+    {
+        var enabled = SafeFindDevices().Where(d => d.Enabled).ToList();
+        if (enabled.Count == 0)
+        {
+            ReviveDevice(log);
+            return;
+        }
+        if (enabled.Count > 1)
+            log($"[virtual displays] the Virtual Display Driver is installed {enabled.Count} times: one is enough (pnputil /remove-device removes one)");
+        foreach (var device in enabled)
+        {
+            log($"[virtual displays] the Virtual Display Driver does not answer: restarting its device ({device})");
+            RunPnpUtil($"/restart-device \"{device.InstanceId}\"");
+        }
+    }
+
+    /// <summary>
+    /// The user asks to restart the driver (its banner): <see cref="RestartDevices"/>, asking Windows for
+    /// administrator rights when this process has none. False when that was refused.
+    /// </summary>
+    public static bool RestartDriver(Action<string> log)
     {
         try
         {
-            return VirtualDisplayDevice.Find();
+            if (!IsElevated())
+                return RunElevated(RestartArgument);
+            RestartDevices(log);
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            log($"[virtual displays] restarting the Virtual Display Driver failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The driver has a device on this PC, whether or not it answers (see <see cref="IsInstalled"/>).</summary>
+    public static bool HasDevice() => SafeFindDevice() is not null;
+
+    private static VirtualDisplayDevice.State? SafeFindDevice() => VirtualDisplayDevice.Choose(SafeFindDevices());
+
+    private static IReadOnlyList<VirtualDisplayDevice.State> SafeFindDevices()
+    {
+        try
+        {
+            return VirtualDisplayDevice.FindAll();
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
         {
-            return null;
+            return [];
         }
     }
 
@@ -515,7 +573,8 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
         }
         try
         {
-            lines.Add("device: " + (VirtualDisplayDevice.Find()?.ToString() ?? "none"));
+            var devices = VirtualDisplayDevice.FindAll();
+            lines.Add("device: " + (devices.Count == 0 ? "none" : string.Join("; ", devices)));
         }
         catch (Exception ex)
         {
@@ -640,11 +699,16 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             return false;
         try
         {
-            if (FindDriverInstance() is not { } instance)
+            // Only an enabled one: a device someone disabled by hand stays as it is.
+            if (!SafeFindDevices().Any(d => d.Enabled))
                 return false;
+            if (!IsElevated())
+            {
+                log("[virtual displays] the Virtual Display Driver does not answer, and restarting it needs administrator rights");
+                return false;
+            }
             _lastRestart = DateTime.UtcNow;
-            log($"[virtual displays] the Virtual Display Driver does not answer: restarting its device ({instance})");
-            RunPnpUtil($"/restart-device \"{instance}\"");
+            RestartDevices(log);
             return true;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
@@ -652,23 +716,6 @@ public sealed class MttVirtualDisplays(Action<string> log) : IVirtualDisplayDriv
             log($"[virtual displays] restarting the Virtual Display Driver failed: {ex.Message}");
             return false;
         }
-    }
-
-    /// <summary>The driver's device instance id (e.g. ROOT\DISPLAY\0000), enabled or not; null when it is not installed.</summary>
-    private static string? FindDriverInstance()
-    {
-        string? candidate = null;
-        foreach (var line in RunPnpUtil("/enum-devices /class Display").Split('\n'))
-        {
-            // Each device starts with its instance id; the labels are in Windows' language.
-            int colon = line.IndexOf(':');
-            var value = colon < 0 ? "" : line[(colon + 1)..].Trim();
-            if (value.Contains('\\') && !value.Contains(' '))
-                candidate = value;
-            else if (value.Contains("Virtual Display Driver", StringComparison.OrdinalIgnoreCase) && candidate is not null)
-                return candidate;
-        }
-        return null;
     }
 
     private static string RunPnpUtil(string arguments, int waitMs = 15000)

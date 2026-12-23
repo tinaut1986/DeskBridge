@@ -18,22 +18,35 @@ public static class VirtualDisplayDevice
     {
         public bool DisabledFlag => (ConfigFlags & ConfigFlagDisabled) != 0;
 
+        /// <summary>Windows started it and nobody disabled it (it may still not answer, or have stopped with a problem).</summary>
+        public bool Enabled => Present && !DisabledFlag && Problem != ProblemDisabled;
+
         public override string ToString() =>
             $"{InstanceId}: {(Present ? "present" : "not present (Windows did not start it)")}, "
             + $"config flags 0x{ConfigFlags:X}{(DisabledFlag ? " (disabled)" : "")}"
             + (Present && Problem != 0 ? $", problem {Problem}" : "");
     }
 
-    /// <summary>The driver's device, present or not; null when it is not installed.</summary>
-    public static State? Find()
+    /// <summary>The driver's device, present or not; null when it is not installed. With several, see <see cref="Choose"/>.</summary>
+    public static State? Find() => Choose(FindAll());
+
+    /// <summary>
+    /// The device that counts when there are several (installing the driver again can add one next to the one there
+    /// was): one that is enabled, since its pipe is the one in use, even when it does not answer; then one Windows
+    /// started; then any. Taking simply the first one enabled a disabled copy while the one in use stayed stuck.
+    /// </summary>
+    public static State? Choose(IReadOnlyList<State> devices) =>
+        devices.FirstOrDefault(d => d.Enabled) ?? devices.FirstOrDefault(d => d.Present) ?? devices.FirstOrDefault();
+
+    /// <summary>Every device of the driver, present or not.</summary>
+    public static IReadOnlyList<State> FindAll()
     {
         var set = SetupDiGetClassDevsW(GuidDevClassDisplay, null, IntPtr.Zero, 0); // no DIGCF_PRESENT: phantoms too
+        var found = new List<State>();
         if (set == InvalidHandle)
-            return null;
+            return found;
         try
         {
-            // The one Windows started, if any: a driver installed again leaves the old device behind, not present.
-            State? found = null;
             var data = new SpDevInfoData { Size = (uint)Marshal.SizeOf<SpDevInfoData>() };
             for (uint i = 0; SetupDiEnumDeviceInfo(set, i, ref data); i++)
             {
@@ -42,9 +55,7 @@ public static class VirtualDisplayDevice
                 string id = InstanceId(set, ref data);
                 uint flags = DwordProperty(set, ref data, SpdrpConfigFlags) ?? 0;
                 bool present = CM_Get_DevNode_Status(out _, out uint problem, data.DevInst, 0) == CrSuccess;
-                if (present)
-                    return new State(id, present, flags, problem);
-                found ??= new State(id, present, flags, 0);
+                found.Add(new State(id, present, flags, present ? problem : 0));
             }
             return found;
         }
