@@ -79,6 +79,36 @@ public class PlanApplierTests
     }
 
     [Fact]
+    public async Task The_driver_is_needed_only_while_a_machine_that_shows_a_virtual_display_is_connected()
+    {
+        var config = LayoutPlannerTests.Example();
+        var plan = LayoutPlanner.Plan(config, "four-screens");
+        var applier = Simulated.Applier(_ => { }, new RecordingDriver());
+        bool laptopHere = false;
+        applier.IsConnected = m => m == "desktop" || (m == "laptop" && laptopHere);
+        Assert.False(applier.NeedsVirtualDisplays);
+
+        // The profile plans one, but DeskBridge leaves the driver disabled until the laptop connects: not a failure.
+        await applier.ApplyAsync(config, plan, "desktop");
+        Assert.NotEmpty(plan.VirtualDisplaysOf("desktop"));
+        Assert.False(applier.NeedsVirtualDisplays);
+
+        laptopHere = true;
+        await applier.RefreshVirtualDisplaysAsync(plan, "desktop", removing: false);
+        Assert.True(applier.NeedsVirtualDisplays);
+
+        laptopHere = false;
+        await applier.RefreshVirtualDisplaysAsync(plan, "desktop", removing: true);
+        Assert.False(applier.NeedsVirtualDisplays);
+
+        // On a client the coordinator shows them; once let go of, none is needed.
+        await applier.ApplyAsync(config, LayoutPlanner.Plan(config, "work"), "laptop");
+        Assert.True(applier.NeedsVirtualDisplays);
+        await applier.ReleaseAsync();
+        Assert.False(applier.NeedsVirtualDisplays);
+    }
+
+    [Fact]
     public async Task A_client_places_its_virtual_displays_whoever_is_connected()
     {
         var config = LayoutPlannerTests.Example();

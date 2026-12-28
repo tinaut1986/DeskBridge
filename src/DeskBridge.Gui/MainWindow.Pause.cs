@@ -60,9 +60,12 @@ public partial class MainWindow
             try
             {
                 if (_agent == agent && await agent.RefreshVirtualDisplaysAsync(removing))
+                {
                     AddLog(removing
                         ? "[virtual displays] a machine is not connected any more: its virtual displays here are taken off"
                         : "[virtual displays] a machine connected: its virtual displays here are in place again");
+                    CheckVirtualDisplayDriver();
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -159,6 +162,7 @@ public partial class MainWindow
         PrimaryOffVirtual();
         if (_agent is { } agent)
             await agent.ReleaseAsync(reason, evenIfNothingApplied: always);
+        CheckVirtualDisplayDriver();
         await StopVideoStreamsAsync();
         _lentDisplays.Clear();
         _mirroredDisplays.Clear();

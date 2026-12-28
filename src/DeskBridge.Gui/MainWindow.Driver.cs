@@ -22,23 +22,25 @@ public partial class MainWindow
     private DispatcherTimer? _driverWatch;
     private bool _driverNoticeShown;
 
-    /// <summary>After a profile is applied here (from the agent's thread): is the driver needed and missing?</summary>
-    private void CheckVirtualDisplayDriver(LayoutPlan plan)
+    /// <summary>
+    /// After this PC's virtual displays changed (a profile applied, a machine that connected or went away): are any
+    /// needed now, and does the driver answer? Shows the banner or takes it away. Only what is needed now counts:
+    /// with the other machine not connected, DeskBridge itself keeps the driver disabled, and that was taken for a
+    /// driver that does not answer. From any thread.
+    /// </summary>
+    private void CheckVirtualDisplayDriver() => _ = Task.Run(() =>
     {
-        var here = _agent?.Machine;
-        // Virtual displays of this PC that another machine shows: a client's on the coordinator, or the
-        // coordinator's on another machine (e.g. a laptop used as one more monitor of the desktop).
-        bool needed = here is not null && plan.Streams.Any(s => s.SourceMachine == here && s.SinkMachine != here);
-        if (!needed)
-        {
-            Dispatcher.BeginInvoke(() => DriverBanner.Visibility = Visibility.Collapsed);
-            return;
-        }
-        if (MttVirtualDisplays.IsInstalled())
-            return;
-        bool stuck = MttVirtualDisplays.HasDevice();
+        bool needed = _agent?.NeedsVirtualDisplays == true;
+        bool answers = needed && MttVirtualDisplays.IsInstalled();
+        bool stuck = needed && !answers && MttVirtualDisplays.HasDevice();
         Dispatcher.BeginInvoke(() =>
         {
+            // Asked again: the machine may have gone away meanwhile.
+            if (!needed || answers || _agent is not { NeedsVirtualDisplays: true } agent)
+            {
+                HideDriverBanner();
+                return;
+            }
             DriverInstallButton.Visibility = DriverMissingText.Visibility = stuck ? Visibility.Collapsed : Visibility.Visible;
             DriverRestartButton.Visibility = DriverStuckText.Visibility = stuck ? Visibility.Visible : Visibility.Collapsed;
             DriverBanner.Visibility = Visibility.Visible;
@@ -47,11 +49,19 @@ public partial class MainWindow
             {
                 _driverNoticeShown = true;
                 Notify(stuck ? L.T("The Virtual Display Driver of this PC is installed but does not answer. Open DeskBridge to restart it.")
-                    : here == plan.Coordinator
+                    : agent.AppliedBy == agent.Machine
                     ? L.T("This PC needs the Virtual Display Driver to create the displays the other machines show. Open DeskBridge to install it.")
                     : L.T("This PC needs the Virtual Display Driver to create the displays the coordinator shows. Open DeskBridge to install it."));
             }
         });
+    });
+
+    /// <summary>The driver answers, or nothing here needs it: no banner, and nothing to wait for.</summary>
+    private void HideDriverBanner()
+    {
+        _driverWatch?.Stop();
+        _driverWatch = null;
+        DriverBanner.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Restarts the driver's device; <see cref="WatchForDriver"/> notices when it answers and puts the profile back.</summary>
@@ -151,27 +161,28 @@ public partial class MainWindow
 
     private void DriverLater_Click(object sender, RoutedEventArgs e) => DriverBanner.Visibility = Visibility.Collapsed;
 
-    /// <summary>Checks every few seconds (for 15 minutes) until the driver answers, then puts the profile back in place.</summary>
+    /// <summary>
+    /// Checks every few seconds until the driver answers, then puts the profile back in place; or until nothing here
+    /// needs it. With no time limit: it had one, and the banner stayed for days over a driver that worked.
+    /// </summary>
     private void WatchForDriver()
     {
         _driverWatch?.Stop();
-        var until = DateTime.UtcNow.AddHours(12);
-        _driverWatch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _driverWatch.Tick += async (_, _) =>
+        var watch = _driverWatch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        watch.Tick += async (_, _) =>
         {
-            if (DateTime.UtcNow > until)
+            if (_agent?.NeedsVirtualDisplays != true)
             {
-                _driverWatch?.Stop();
+                HideDriverBanner();
                 return;
             }
-            if (!await Task.Run(MttVirtualDisplays.IsInstalled))
+            if (!await Task.Run(MttVirtualDisplays.IsInstalled) || _driverWatch != watch)
                 return;
-            _driverWatch?.Stop();
-            DriverBanner.Visibility = Visibility.Collapsed;
+            HideDriverBanner();
             AddLog(L.T("The Virtual Display Driver is installed: creating the virtual displays."));
             await DriverReadyAsync();
         };
-        _driverWatch.Start();
+        watch.Start();
     }
 
     /// <summary>
