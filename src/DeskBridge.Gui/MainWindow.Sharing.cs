@@ -95,8 +95,8 @@ public partial class MainWindow
             agent.IdleTime = Platform.Windows.Power.IdleTime;
             agent.HoldAwake = _power.Hold;
         }
-        agent.PlanApplied += CheckVirtualDisplayDriver;
         agent.PlanApplied += OnPlanAppliedForPrimary;
+        agent.PlanApplied += _ => CheckVirtualDisplayDriver(); // after it: the driver is not asked while the displays change
         agent.PlanApplying += OnPlanApplyingForPrimary;
         agent.VideoOpened += OnVideoOpened;
         agent.ConfigReceived += config => Dispatcher.BeginInvoke(() => OnConfigReceived(config));

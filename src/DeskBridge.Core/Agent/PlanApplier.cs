@@ -34,6 +34,12 @@ public sealed class PlanApplier(
     /// <summary>The keys of the virtual displays in place here, in order.</summary>
     private IReadOnlyList<string> _placed = [];
 
+    /// <summary>
+    /// Whether this machine has virtual displays to keep right now. An applied profile that plans some is not
+    /// enough: on the coordinator, none is wanted while the machines that would show them are not connected.
+    /// </summary>
+    public bool NeedsVirtualDisplays => _placed.Count > 0;
+
     private List<VirtualDisplaySpec> Wanted(LayoutPlan plan, string localMachine) =>
         plan.VirtualDisplaysOf(localMachine)
             .Where(v => localMachine != plan.Coordinator || IsConnected is not { } connected

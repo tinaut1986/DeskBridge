@@ -144,6 +144,9 @@ public sealed class AgentHost : IAsyncDisposable
         }
     }
 
+    /// <summary>Whether this machine has virtual displays to keep right now (see <see cref="PlanApplier.NeedsVirtualDisplays"/>).</summary>
+    public bool NeedsVirtualDisplays => applier.NeedsVirtualDisplays;
+
     /// <summary>The coordinator whose profile is in place here (null when none is).</summary>
     public string? AppliedBy => _lastApplied?.Plan.Coordinator;
 
