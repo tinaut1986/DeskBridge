@@ -400,7 +400,7 @@ public partial class MainWindow : Window
 
     private void About_Click(object sender, RoutedEventArgs e) =>
         MessageBox.Show(this,
-            $"DeskBridge {AppInfo.DisplayVersion}\n\n"
+            $"DeskBridge {AppInfo.DisplayVersion}\nby Tinaut1986\n\n"
             + L.T("Use several computers with one keyboard and mouse, and share their displays.") + "\n\n"
             + ReleaseFeed.ProjectPage,
             L.T("About DeskBridge"), MessageBoxButton.OK, MessageBoxImage.Information);
