@@ -78,7 +78,7 @@ public static class Installation
             using var key = Registry.CurrentUser.CreateSubKey(UninstallKey);
             key.SetValue("DisplayName", "DeskBridge");
             key.SetValue("DisplayVersion", AppInfo.Version.ToString());
-            key.SetValue("Publisher", "DeskBridge");
+            key.SetValue("Publisher", "Tinaut1986");
             key.SetValue("DisplayIcon", Exe);
             key.SetValue("InstallLocation", Folder);
             key.SetValue("UninstallString", $"\"{Exe}\" --uninstall");
